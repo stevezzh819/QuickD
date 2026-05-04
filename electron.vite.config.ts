@@ -9,6 +9,10 @@ export default defineConfig({
     plugins: [externalizeDepsPlugin()]
   },
   renderer: {
-    plugins: [react()]
+    plugins: [react()],
+    optimizeDeps: {
+      // MediaPipe uses dynamic WASM loading — exclude from Vite's bundler
+      exclude: ['@mediapipe/tasks-vision'],
+    },
   }
 })

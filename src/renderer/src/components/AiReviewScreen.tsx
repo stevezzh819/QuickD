@@ -1,0 +1,385 @@
+import { useState, useCallback, useEffect } from 'react'
+import { motion, AnimatePresence } from 'framer-motion'
+import { toLocalSrc } from './SwipeCard'
+import type { ScanResult } from '../hooks/useFaceDetection'
+
+interface Props {
+  result:      ScanResult
+  totalImages: number
+  onConfirm:   (markedPaths: string[]) => void
+  onRescan:    () => void
+}
+
+function basename(p: string): string {
+  return p.split(/[\\/]/).pop() ?? p
+}
+
+export function AiReviewScreen({ result, totalImages, onConfirm, onRescan }: Props): JSX.Element {
+  // Paths the user has un-flagged (they reviewed and think the eye is fine)
+  const [cleared,     setCleared]     = useState<Set<string>>(new Set())
+  // Path currently open in the full-screen lightbox
+  const [previewPath, setPreviewPath] = useState<string | null>(null)
+
+  // Close lightbox on ESC
+  useEffect(() => {
+    if (!previewPath) return
+    const handler = (e: KeyboardEvent): void => {
+      if (e.key === 'Escape') { e.stopImmediatePropagation(); setPreviewPath(null) }
+    }
+    window.addEventListener('keydown', handler, { capture: true })
+    return () => window.removeEventListener('keydown', handler, { capture: true })
+  }, [previewPath])
+
+  const toggle = useCallback((path: string) => {
+    setCleared(prev => {
+      const next = new Set(prev)
+      next.has(path) ? next.delete(path) : next.add(path)
+      return next
+    })
+  }, [])
+
+  const toMark = result.flagged.filter(p => !cleared.has(p))
+
+  return (
+    <div
+      style={{
+        width: '100%', height: '100%', display: 'flex', flexDirection: 'column',
+        background:
+          'radial-gradient(ellipse at 20% 10%, rgba(59,130,246,0.07) 0%, transparent 50%), #0c0c0e',
+      }}
+      className="dot-grid"
+    >
+      <div className="titlebar-spacer" />
+
+      <div style={{
+        flex: 1, display: 'flex', flexDirection: 'column',
+        padding: '24px 48px 32px', overflow: 'hidden', gap: 22,
+      }}>
+
+        {/* ── Header ── */}
+        <motion.div
+          initial={{ opacity: 0, y: 16 }} animate={{ opacity: 1, y: 0 }}
+          transition={{ duration: 0.35, ease: [0.22, 1, 0.36, 1] }}
+        >
+          <div style={{ display: 'flex', alignItems: 'center', gap: 10, marginBottom: 7 }}>
+            <div style={{
+              background: 'rgba(59,130,246,0.15)', border: '1px solid rgba(59,130,246,0.3)',
+              borderRadius: 6, padding: '2px 9px',
+              fontSize: 10, fontWeight: 700, color: '#60a5fa', letterSpacing: '0.09em',
+            }}>
+              AI
+            </div>
+            <div style={{ fontSize: 22, fontWeight: 700, letterSpacing: '-0.4px' }}>
+              Blink Detection Results
+            </div>
+            {result.cancelled && (
+              <div style={{
+                background: 'rgba(251,191,36,0.15)', border: '1px solid rgba(251,191,36,0.3)',
+                borderRadius: 6, padding: '2px 8px',
+                fontSize: 10, fontWeight: 600, color: '#fbbf24', letterSpacing: '0.06em',
+              }}>
+                Partial
+              </div>
+            )}
+          </div>
+
+          <div style={{ fontSize: 13, color: 'rgba(255,255,255,0.42)', lineHeight: 1.65 }}>
+            {result.flagged.length === 0
+              ? `No blink photos found across ${totalImages} scanned. All eyes appear open! 🎉`
+              : `Found ${result.flagged.length} photo${result.flagged.length !== 1 ? 's' : ''} with closed or half-open eyes out of ${totalImages} scanned.`}
+            {result.noFaceCount > 0 &&
+              ` ${result.noFaceCount} photo${result.noFaceCount !== 1 ? 's' : ''} had no detectable face and were skipped.`}
+          </div>
+          {result.flagged.length > 0 && (
+            <div style={{ fontSize: 11.5, color: 'rgba(255,255,255,0.25)', marginTop: 5 }}>
+              Click any photo to un-flag it if the eyes look normal to you.
+            </div>
+          )}
+        </motion.div>
+
+        {/* ── Stats row ── */}
+        <motion.div
+          initial={{ opacity: 0, y: 10 }} animate={{ opacity: 1, y: 0 }}
+          transition={{ delay: 0.07, duration: 0.35, ease: [0.22, 1, 0.36, 1] }}
+          style={{ display: 'flex', gap: 10, flexShrink: 0 }}
+        >
+          <StatCard value={result.flagged.length} label="AI Flagged"    color="#60a5fa" />
+          <StatCard value={cleared.size}          label="Cleared by you" color="#30d158" />
+          <StatCard value={toMark.length}         label="Will be marked" color="#f87171" />
+          <StatCard value={result.noFaceCount}    label="No face / skipped" color="rgba(255,255,255,0.35)" />
+        </motion.div>
+
+        {/* ── Grid or empty state ── */}
+        {result.flagged.length > 0 ? (
+          <motion.div
+            initial={{ opacity: 0 }} animate={{ opacity: 1 }}
+            transition={{ delay: 0.12 }}
+            style={{
+              flex: 1, borderRadius: 14, overflow: 'hidden',
+              border: '1px solid rgba(59,130,246,0.18)',
+              background: 'rgba(59,130,246,0.03)',
+              display: 'flex', flexDirection: 'column',
+            }}
+          >
+            {/* Grid header */}
+            <div style={{
+              padding: '10px 16px',
+              borderBottom: '1px solid rgba(255,255,255,0.06)',
+              fontSize: 11, fontWeight: 600, color: 'rgba(255,255,255,0.28)',
+              letterSpacing: '0.09em', textTransform: 'uppercase', flexShrink: 0,
+            }}>
+              Flagged photos — click to clear
+            </div>
+
+            {/* Scrollable grid */}
+            <div style={{
+              overflowY: 'auto', flex: 1, padding: 12,
+              display: 'grid',
+              gridTemplateColumns: 'repeat(auto-fill, minmax(130px, 1fr))',
+              gap: 10, alignContent: 'start',
+            }}>
+              {result.flagged.map((filePath, i) => {
+                const isCleared = cleared.has(filePath)
+                return (
+                  <motion.div
+                    key={filePath}
+                    initial={{ opacity: 0, scale: 0.92 }}
+                    animate={{ opacity: 1, scale: 1 }}
+                    transition={{ delay: 0.08 + i * 0.012, duration: 0.18 }}
+                    onClick={() => toggle(filePath)}
+                    style={{
+                      borderRadius: 8, overflow: 'hidden', cursor: 'pointer',
+                      border: isCleared
+                        ? '1.5px solid rgba(48,209,88,0.5)'
+                        : '1.5px solid rgba(59,130,246,0.6)',
+                      background: isCleared
+                        ? 'rgba(48,209,88,0.06)'
+                        : 'rgba(59,130,246,0.08)',
+                      display: 'flex', flexDirection: 'column',
+                      transition: 'border-color 0.15s, background 0.15s',
+                    }}
+                  >
+                    {/* Thumbnail */}
+                    <div style={{
+                      position: 'relative', width: '100%', paddingBottom: '70%', flexShrink: 0,
+                      background: 'rgba(0,0,0,0.3)',
+                    }}>
+                      <img
+                        src={toLocalSrc(filePath)}
+                        draggable={false}
+                        decoding="async"
+                        style={{
+                          position: 'absolute', inset: 0,
+                          width: '100%', height: '100%', objectFit: 'cover',
+                        }}
+                      />
+                      {/* Tint */}
+                      <div style={{
+                        position: 'absolute', inset: 0,
+                        background: isCleared
+                          ? 'rgba(48,209,88,0.14)'
+                          : 'rgba(59,130,246,0.18)',
+                        transition: 'background 0.15s',
+                        pointerEvents: 'none',
+                      }} />
+                      {/* BLINK / OK badge — top right */}
+                      <div style={{
+                        position: 'absolute', top: 5, right: 5,
+                        background: isCleared
+                          ? 'rgba(48,209,88,0.88)'
+                          : 'rgba(59,130,246,0.88)',
+                        borderRadius: 4, padding: '2px 6px',
+                        fontSize: 9, fontWeight: 700, color: '#fff', letterSpacing: '0.07em',
+                        transition: 'background 0.15s',
+                      }}>
+                        {isCleared ? '✓ OK' : 'BLINK'}
+                      </div>
+
+                      {/* Expand button — bottom right */}
+                      <button
+                        title="View full size"
+                        onClick={e => { e.stopPropagation(); setPreviewPath(filePath) }}
+                        style={{
+                          position: 'absolute', bottom: 5, right: 5,
+                          width: 22, height: 22,
+                          display: 'flex', alignItems: 'center', justifyContent: 'center',
+                          background: 'rgba(0,0,0,0.55)',
+                          backdropFilter: 'blur(6px)',
+                          border: '1px solid rgba(255,255,255,0.18)',
+                          borderRadius: 5, cursor: 'pointer',
+                          padding: 0, transition: 'background 0.15s',
+                        }}
+                        onMouseEnter={e => (e.currentTarget.style.background = 'rgba(0,0,0,0.82)')}
+                        onMouseLeave={e => (e.currentTarget.style.background = 'rgba(0,0,0,0.55)')}
+                      >
+                        {/* Expand icon */}
+                        <svg width="10" height="10" viewBox="0 0 10 10" fill="none">
+                          <path d="M1 4V1h3M6 1h3v3M9 6v3H6M4 9H1V6" stroke="rgba(255,255,255,0.85)" strokeWidth="1.3" strokeLinecap="round" strokeLinejoin="round"/>
+                        </svg>
+                      </button>
+                    </div>
+
+                    {/* Filename */}
+                    <div style={{
+                      padding: '5px 7px', fontSize: 10,
+                      color: isCleared ? 'rgba(255,255,255,0.3)' : 'rgba(255,255,255,0.55)',
+                      fontFamily: "'SF Mono','Menlo',monospace",
+                      whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis',
+                      transition: 'color 0.15s',
+                    }} title={basename(filePath)}>
+                      {basename(filePath)}
+                    </div>
+                  </motion.div>
+                )
+              })}
+            </div>
+          </motion.div>
+        ) : (
+          <div style={{
+            flex: 1, display: 'flex', alignItems: 'center', justifyContent: 'center',
+            flexDirection: 'column', gap: 14,
+          }}>
+            <div style={{ fontSize: 48 }}>🎉</div>
+            <div style={{ fontSize: 17, fontWeight: 600 }}>All eyes open!</div>
+            <div style={{ fontSize: 13, color: 'rgba(255,255,255,0.38)', textAlign: 'center' }}>
+              No blink photos detected. Proceed to culling.
+            </div>
+          </div>
+        )}
+
+        {/* ── Action bar ── */}
+        <motion.div
+          initial={{ opacity: 0, y: 8 }} animate={{ opacity: 1, y: 0 }}
+          transition={{ delay: 0.2 }}
+          style={{ display: 'flex', gap: 10, justifyContent: 'flex-end', flexShrink: 0 }}
+        >
+          <button onClick={onRescan} className="no-drag" style={ghostBtn}>
+            ← Re-scan
+          </button>
+          <button
+            onClick={() => onConfirm(toMark)}
+            className="no-drag"
+            style={primaryBtn}
+          >
+            {toMark.length > 0
+              ? `Mark ${toMark.length} for Deletion & Start Culling →`
+              : 'Start Culling →'}
+          </button>
+        </motion.div>
+      </div>
+
+      {/* ── Lightbox ── */}
+      <AnimatePresence>
+        {previewPath && (
+          <motion.div
+            key="lightbox"
+            initial={{ opacity: 0 }}
+            animate={{ opacity: 1 }}
+            exit={{ opacity: 0 }}
+            transition={{ duration: 0.18 }}
+            onClick={() => setPreviewPath(null)}
+            style={{
+              position: 'fixed', inset: 0, zIndex: 300,
+              background: 'rgba(0,0,0,0.88)',
+              backdropFilter: 'blur(18px)',
+              WebkitBackdropFilter: 'blur(18px)',
+              display: 'flex', flexDirection: 'column',
+              alignItems: 'center', justifyContent: 'center',
+              gap: 14,
+            }}
+          >
+            {/* Image */}
+            <motion.img
+              key={previewPath}
+              initial={{ opacity: 0, scale: 0.96 }}
+              animate={{ opacity: 1, scale: 1 }}
+              exit={{ opacity: 0, scale: 0.96 }}
+              transition={{ duration: 0.2, ease: [0.22, 1, 0.36, 1] }}
+              src={toLocalSrc(previewPath)}
+              draggable={false}
+              onClick={e => e.stopPropagation()}
+              style={{
+                maxWidth: '88vw', maxHeight: '82vh',
+                objectFit: 'contain',
+                borderRadius: 12,
+                boxShadow: '0 40px 100px rgba(0,0,0,0.7)',
+                userSelect: 'none',
+              }}
+            />
+
+            {/* Filename + hint */}
+            <div style={{
+              display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 4,
+            }} onClick={e => e.stopPropagation()}>
+              <div style={{
+                fontSize: 12, color: 'rgba(255,255,255,0.55)',
+                fontFamily: "'SF Mono','Menlo',monospace",
+              }}>
+                {basename(previewPath)}
+              </div>
+              <div style={{ fontSize: 11, color: 'rgba(255,255,255,0.22)' }}>
+                Click outside or press ESC to close
+              </div>
+            </div>
+
+            {/* Close button */}
+            <button
+              onClick={() => setPreviewPath(null)}
+              style={{
+                position: 'fixed', top: 16, right: 20,
+                width: 34, height: 34,
+                display: 'flex', alignItems: 'center', justifyContent: 'center',
+                background: 'rgba(255,255,255,0.08)',
+                backdropFilter: 'blur(8px)',
+                border: '1px solid rgba(255,255,255,0.15)',
+                borderRadius: '50%', cursor: 'pointer',
+                fontSize: 16, color: 'rgba(255,255,255,0.7)',
+                transition: 'background 0.15s',
+              }}
+              onMouseEnter={e => (e.currentTarget.style.background = 'rgba(255,255,255,0.16)')}
+              onMouseLeave={e => (e.currentTarget.style.background = 'rgba(255,255,255,0.08)')}
+            >
+              ✕
+            </button>
+          </motion.div>
+        )}
+      </AnimatePresence>
+    </div>
+  )
+}
+
+// ── Sub-components ─────────────────────────────────────────────────────────────
+
+function StatCard({ value, label, color }: { value: number; label: string; color: string }): JSX.Element {
+  return (
+    <div style={{
+      flex: 1, padding: '12px 14px', borderRadius: 12,
+      background: 'rgba(255,255,255,0.03)',
+      border: '1px solid rgba(255,255,255,0.07)', textAlign: 'center',
+    }}>
+      <div style={{
+        fontSize: 26, fontWeight: 700, color,
+        letterSpacing: '-0.5px', lineHeight: 1.1, fontVariantNumeric: 'tabular-nums',
+      }}>
+        {value}
+      </div>
+      <div style={{ fontSize: 10, color: 'rgba(255,255,255,0.28)', marginTop: 4, fontWeight: 500 }}>
+        {label}
+      </div>
+    </div>
+  )
+}
+
+const ghostBtn: React.CSSProperties = {
+  padding: '11px 22px', borderRadius: 10,
+  border: '1px solid rgba(255,255,255,0.12)',
+  background: 'rgba(255,255,255,0.05)',
+  color: 'rgba(255,255,255,0.65)', fontSize: 14, fontWeight: 500, cursor: 'pointer',
+}
+
+const primaryBtn: React.CSSProperties = {
+  padding: '11px 24px', borderRadius: 10, border: 'none',
+  background: 'linear-gradient(135deg, #6366f1, #8b5cf6)',
+  color: '#fff', fontSize: 14, fontWeight: 600, cursor: 'pointer',
+  boxShadow: '0 4px 22px rgba(99,102,241,0.42)',
+}
