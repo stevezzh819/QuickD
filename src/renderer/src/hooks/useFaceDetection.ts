@@ -1,5 +1,6 @@
 import { useState, useCallback, useRef } from 'react'
 import { FaceLandmarker, FilesetResolver } from '@mediapipe/tasks-vision'
+import { toLocalSrc } from '../utils'
 
 // Pin CDN WASM version to match installed npm package
 const WASM_URL = 'https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.35/wasm'
@@ -66,7 +67,10 @@ async function cacheModel(buf: ArrayBuffer): Promise<void> {
       tx.oncomplete = () => resolve()
       tx.onerror    = () => reject(tx.error)
     })
-  } catch { /* best-effort */ }
+  } catch (e) {
+    // Non-fatal — model will be re-downloaded next session
+    console.warn('[AI cache] IndexedDB write failed — model will re-download next launch:', e)
+  }
 }
 
 // ── Per-image analysis ─────────────────────────────────────────────────────────
@@ -78,10 +82,12 @@ async function analyzeImage(
 ): Promise<boolean | null> {
   // Load the image through the existing local-file:// protocol handler
   const img = new Image()
-  img.src = `local-file://img?p=${encodeURIComponent(imagePath)}`
+  img.src = toLocalSrc(imagePath)
 
   await new Promise<void>((resolve, reject) => {
-    const t = setTimeout(() => reject(new Error('timeout')), 30_000)
+    // 10 s is plenty for any local file; 30 s was unnecessarily long and
+    // could stall scans of large folders if timeouts fired repeatedly.
+    const t = setTimeout(() => reject(new Error('timeout')), 10_000)
     img.onload  = () => { clearTimeout(t); resolve() }
     img.onerror = () => { clearTimeout(t); reject(new Error('load failed')) }
   })
@@ -187,8 +193,9 @@ export function useFaceDetection() {
 
       const flagged: string[] = []
       let noFaceCount = 0
+      let i = 0  // local counter — used for result.total so we don't capture stale state
 
-      for (let i = 0; i < images.length; i++) {
+      for (; i < images.length; i++) {
         if (cancelRef.current) break
 
         const path = images[i]
@@ -212,7 +219,10 @@ export function useFaceDetection() {
       const scanResult: ScanResult = {
         flagged,
         noFaceCount,
-        total:     cancelled ? scannedCount : images.length,
+        // Use local `i` — scannedCount is a React state variable whose closure
+        // value is always 0 here (state updates are async; the scan started with
+        // scannedCount=0 and the closure never sees later updates).
+        total:     cancelled ? i : images.length,
         cancelled,
       }
 
@@ -227,7 +237,7 @@ export function useFaceDetection() {
       setStatus('error')
       setErrorMsg(e instanceof Error ? e.message : 'Unknown error')
     }
-  }, [scannedCount])
+  }, [])  // no state deps — scan uses local variables to track progress
 
   const cancel = useCallback(() => { cancelRef.current = true }, [])
 

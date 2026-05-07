@@ -1,4 +1,4 @@
-import { useState, useCallback } from 'react'
+import { useState, useCallback, useMemo } from 'react'
 import { motion } from 'framer-motion'
 import { useT } from '../i18n'
 import bmcLogo from '../assets/bmc-logo.png'
@@ -36,7 +36,7 @@ export function SummaryScreen({
   onBack,
   onStartOver,
 }: Props): JSX.Element {
-  const aiMarkedSet = new Set(aiMarkedPaths)
+  const aiMarkedSet = useMemo(() => new Set(aiMarkedPaths), [aiMarkedPaths])
   const [isDeleting, setIsDeleting] = useState(false)
   const [isDone, setIsDone] = useState(false)
   const t = useT()

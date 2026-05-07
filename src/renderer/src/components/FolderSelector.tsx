@@ -54,8 +54,11 @@ export function FolderSelector({ onFolderSelected }: Props): JSX.Element {
       if (!item) return
       const entry = item.webkitGetAsEntry()
       if (entry?.isDirectory) {
-        // @ts-ignore — webkitGetAsEntry is non-standard but available in Electron
-        await loadFolder((item.getAsFile() as File).path)
+        // getAsFile() can return null for directory entries on some platforms
+        // @ts-ignore — .path is Electron-specific (not in the web File API)
+        const file = item.getAsFile()
+        if (!file) return
+        await loadFolder((file as File & { path: string }).path)
       }
     },
     [loadFolder]

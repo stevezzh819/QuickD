@@ -1,6 +1,6 @@
 import { app, shell, BrowserWindow, ipcMain, dialog, protocol } from 'electron'
 import { join } from 'path'
-import { readdirSync } from 'fs'
+import { readdir } from 'fs/promises'
 import { readFile, unlink } from 'fs/promises'
 import { execFile } from 'child_process'
 import { promisify } from 'util'
@@ -247,8 +247,16 @@ app.on('window-all-closed', () => { app.quit() })
 
 // ── IPC Handlers ──────────────────────────────────────────────────────────────
 
-ipcMain.handle('shell:open-external', (_event, url: string) => {
-  shell.openExternal(url)
+ipcMain.handle('shell:open-external', async (_event, url: string) => {
+  // Only allow HTTPS — prevents renderer from opening arbitrary protocols
+  // (file://, ftp://, javascript:, custom schemes, etc.)
+  try {
+    const parsed = new URL(url)
+    if (parsed.protocol !== 'https:') return
+  } catch {
+    return  // malformed URL
+  }
+  await shell.openExternal(url)
 })
 
 ipcMain.handle('dialog:select-folder', async () => {
@@ -260,13 +268,19 @@ ipcMain.handle('dialog:select-folder', async () => {
   return canceled ? null : filePaths[0]
 })
 
+// Derive the supported-extension regex from RAW_EXTENSIONS so there is only
+// one authoritative list in this file. JPEG/PNG added explicitly.
+const SUPPORTED_EXT_RE = new RegExp(
+  `\\.(jpg|jpeg|png|${[...RAW_EXTENSIONS].join('|')})$`, 'i'
+)
+
 ipcMain.handle('fs:get-images', async (_event, folderPath: string) => {
   try {
-    const entries = readdirSync(folderPath)
+    // Use async readdir — readdirSync blocks the main-process event loop,
+    // which can freeze the UI on large folders or slow network drives.
+    const entries = await readdir(folderPath)
     const paths = entries
-      .filter((name) =>
-        /\.(jpg|jpeg|cr2|cr3|nef|nrw|arw|srf|sr2|raf|rwl|raw|3fr|fff|rw2|pef|ptx|orf|srw|iiq|dng|x3f|erf|mef|mos)$/i.test(name)
-      )
+      .filter((name) => SUPPORTED_EXT_RE.test(name))
       .sort((a, b) => a.localeCompare(b, undefined, { numeric: true, sensitivity: 'base' }))
       .map((name) => join(folderPath, name))
 

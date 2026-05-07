@@ -1,16 +1,9 @@
 import { useEffect, useRef, useState } from 'react'
 import { motion, useAnimation } from 'framer-motion'
 import type { EnterFrom } from '../types'
+import { toLocalSrc, RAW_EXTS } from '../utils'
 
-export function toLocalSrc(filePath: string): string {
-  return `local-file://img?p=${encodeURIComponent(filePath)}`
-}
-
-// RAW extensions — loading spinner shown only for these
-const RAW_EXTS = new Set([
-  'cr2','cr3','nef','nrw','arw','srf','sr2','raf','rwl','raw',
-  '3fr','fff','rw2','pef','ptx','orf','srw','iiq','dng','x3f','erf','mef','mos',
-])
+export { toLocalSrc }  // re-export so existing imports from SwipeCard keep working
 
 const cardStyle: React.CSSProperties = {
   position: 'relative',

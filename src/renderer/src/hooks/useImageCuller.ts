@@ -1,5 +1,6 @@
-import { useState, useCallback, useEffect, useRef } from 'react'
+import { useState, useCallback, useEffect, useRef, useMemo } from 'react'
 import type { ActionType, EnterFrom } from '../types'
+import { toLocalSrc } from '../utils'
 
 // decisions map: imageIndex → ActionType  (allows re-deciding any image)
 // history: ordered list of decided indices (newest last, for undo)
@@ -24,7 +25,7 @@ export function useImageCuller(images: string[]) {
     const WARMUP = Math.min(12, images.length)
     for (let i = 0; i < WARMUP; i++) {
       const img = new Image()
-      img.src = `local-file://img?p=${encodeURIComponent(images[i])}`
+      img.src = toLocalSrc(images[i])
       img.decode().catch(() => {})
       preloadCacheRef.current.set(i, img)
     }
@@ -101,14 +102,28 @@ export function useImageCuller(images: string[]) {
     for (let idx = viewIndex - BACK; idx <= viewIndex + AHEAD; idx++) {
       if (idx >= 0 && idx < images.length && !cache.has(idx)) {
         const img = new Image()
-        img.src = `local-file://img?p=${encodeURIComponent(images[idx])}`
+        img.src = toLocalSrc(images[idx])
         img.decode().catch(() => {}) // eager decode, fire-and-forget
         cache.set(idx, img)
       }
     }
   }, [viewIndex, images])
 
-  const toDeletePaths = images.filter((_, i) => decisions.get(i) === 'delete')
+  // Memoize derived values — these filter/spread the full decisions Map on
+  // every call, so computing them inside the return object would re-run on
+  // every render even when decisions hasn't changed.
+  const toDeletePaths = useMemo(
+    () => images.filter((_, i) => decisions.get(i) === 'delete'),
+    [images, decisions]
+  )
+  const keptCount = useMemo(
+    () => [...decisions.values()].filter((v) => v === 'keep').length,
+    [decisions]
+  )
+  const deletedCount = useMemo(
+    () => [...decisions.values()].filter((v) => v === 'delete').length,
+    [decisions]
+  )
 
   return {
     viewIndex,
@@ -116,8 +131,8 @@ export function useImageCuller(images: string[]) {
     nextImage: images[viewIndex + 1] ?? null,
     totalCount: images.length,
     processedCount: decisions.size,
-    keptCount: [...decisions.values()].filter((v) => v === 'keep').length,
-    deletedCount: [...decisions.values()].filter((v) => v === 'delete').length,
+    keptCount,
+    deletedCount,
     toDeletePaths,
     isDone,
     canUndo,
