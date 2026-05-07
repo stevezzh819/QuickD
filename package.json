@@ -71,7 +71,7 @@
     "publish": {
       "provider": "github",
       "owner": "stevezzh819",
-      "repo": "PhotoCullingSystem"
+      "repo": "QuickD"
     }
   },
   "devDependencies": {
