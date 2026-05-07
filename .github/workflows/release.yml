@@ -10,46 +10,69 @@ jobs:
     runs-on: macos-latest
     steps:
       - uses: actions/checkout@v4
+
       - uses: actions/setup-node@v4
         with:
           node-version: 20
           cache: npm
+
       - run: npm ci
-      - run: npm run dist
+
+      - name: Build macOS (DMG + ZIP for arm64 and x64)
+        run: npm run dist
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
       - uses: actions/upload-artifact@v4
         with:
           name: mac-builds
-          path: dist/*.dmg
+          path: |
+            dist/*.dmg
+            dist/*.zip
+          if-no-files-found: error
 
   build-windows:
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
+
       - uses: actions/setup-node@v4
         with:
           node-version: 20
           cache: npm
+
       - run: npm ci
-      - run: npm run dist:win
+
+      - name: Build Windows (NSIS installer for x64 and arm64)
+        run: npm run dist:win
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
       - uses: actions/upload-artifact@v4
         with:
           name: windows-builds
-          path: dist/*.exe
+          path: |
+            dist/*.exe
+            dist/*.yml
+          if-no-files-found: error
 
   publish:
     needs: [build-mac, build-windows]
     runs-on: ubuntu-latest
+    permissions:
+      contents: write        # required to create a GitHub Release
     steps:
       - uses: actions/download-artifact@v4
         with:
           path: dist-all
           merge-multiple: true
+
+      - name: List release assets
+        run: ls -lh dist-all/
+
       - uses: softprops/action-gh-release@v2
         with:
           files: dist-all/**
+          generate_release_notes: true   # auto-generates changelog from commits
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
