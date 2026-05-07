@@ -61,19 +61,38 @@ const MIME: Record<string, string> = {
 // ── JPEG memory cache ─────────────────────────────────────────────────────────
 // Avoids re-reading the same file from disk on every request (preload + display
 // both hit the same path). 20 entries ≈ up to ~400 MB for typical camera JPEGs.
+// In-flight map deduplicates concurrent requests for the same file (e.g. when
+// the summary grid loads 20+ images simultaneously).
 
 const JPEG_CACHE = new Map<string, Buffer>()
 const JPEG_CACHE_MAX = 20
+const JPEG_IN_FLIGHT = new Map<string, Promise<Buffer>>()
 
 async function getJpegBuffer(filePath: string): Promise<Buffer> {
+  // 1. Cache hit
   const cached = JPEG_CACHE.get(filePath)
   if (cached) return cached
-  const buf = await readFile(filePath)
-  if (JPEG_CACHE.size >= JPEG_CACHE_MAX) {
-    JPEG_CACHE.delete(JPEG_CACHE.keys().next().value as string)
-  }
-  JPEG_CACHE.set(filePath, buf)
-  return buf
+
+  // 2. Read already in-flight — share the promise
+  const pending = JPEG_IN_FLIGHT.get(filePath)
+  if (pending) return pending
+
+  // 3. Start a fresh read
+  const promise = (async (): Promise<Buffer> => {
+    try {
+      const buf = await readFile(filePath)
+      if (JPEG_CACHE.size >= JPEG_CACHE_MAX) {
+        JPEG_CACHE.delete(JPEG_CACHE.keys().next().value as string)
+      }
+      JPEG_CACHE.set(filePath, buf)
+      return buf
+    } finally {
+      JPEG_IN_FLIGHT.delete(filePath)
+    }
+  })()
+
+  JPEG_IN_FLIGHT.set(filePath, promise)
+  return promise
 }
 
 // ── RAW format support ─────────────────────────────────────────────────────────

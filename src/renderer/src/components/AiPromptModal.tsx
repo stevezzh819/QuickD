@@ -1,5 +1,6 @@
 import { useState } from 'react'
 import { motion } from 'framer-motion'
+import { useT, useLang } from '../i18n'
 import type { ScanSensitivity } from '../hooks/useFaceDetection'
 
 interface Props {
@@ -8,14 +9,22 @@ interface Props {
   onSkip:     () => void
 }
 
-const DESCRIPTIONS: Record<ScanSensitivity, string> = {
-  low:    'Flags only clearly closed eyes. Fewest false positives.',
-  medium: 'Flags closed and most half-open eyes. Recommended.',
-  high:   'Flags even slightly drooping eyelids. May flag squinting.',
-}
-
 export function AiPromptModal({ imageCount, onScan, onSkip }: Props): JSX.Element {
   const [sensitivity, setSensitivity] = useState<ScanSensitivity>('medium')
+  const t    = useT()
+  const { lang, setLang } = useLang()
+
+  const SENS_LABELS: Record<ScanSensitivity, string> = {
+    low:    t.aiSensLow,
+    medium: t.aiSensMedium,
+    high:   t.aiSensHigh,
+  }
+
+  const SENS_DESCS: Record<ScanSensitivity, string> = {
+    low:    t.aiSensLowDesc,
+    medium: t.aiSensMediumDesc,
+    high:   t.aiSensHighDesc,
+  }
 
   return (
     <div
@@ -39,17 +48,59 @@ export function AiPromptModal({ imageCount, onScan, onSkip }: Props): JSX.Elemen
           maxWidth:   460,
           width:      '90vw',
           boxShadow:  '0 40px 100px rgba(0,0,0,0.65), inset 0 1px 0 rgba(255,255,255,0.07)',
+          position: 'relative',
         }}
       >
+        {/* Language toggle — top right */}
+        <button
+          onClick={() => setLang(lang === 'en' ? 'zh' : 'en')}
+          className="no-drag"
+          style={{
+            position: 'absolute', top: 16, right: 16,
+            padding: '3px 9px', borderRadius: 6, cursor: 'pointer',
+            background: 'rgba(255,255,255,0.06)',
+            border: '1px solid rgba(255,255,255,0.12)',
+            fontSize: 11, fontWeight: 600,
+            color: 'rgba(255,255,255,0.4)',
+            letterSpacing: '0.04em',
+            transition: 'background 0.15s, color 0.15s',
+          }}
+          onMouseEnter={e => {
+            e.currentTarget.style.background = 'rgba(255,255,255,0.12)'
+            e.currentTarget.style.color = 'rgba(255,255,255,0.75)'
+          }}
+          onMouseLeave={e => {
+            e.currentTarget.style.background = 'rgba(255,255,255,0.06)'
+            e.currentTarget.style.color = 'rgba(255,255,255,0.4)'
+          }}
+        >
+          {lang === 'en' ? '中文' : 'EN'}
+        </button>
+
         {/* Icon */}
         <div style={{ textAlign: 'center', fontSize: 44, marginBottom: 18 }}>👁️</div>
 
-        {/* Title */}
+        {/* Title + Beta badge */}
         <div style={{
-          fontSize: 20, fontWeight: 700, textAlign: 'center',
-          letterSpacing: '-0.4px', marginBottom: 12,
+          display: 'flex', alignItems: 'center', justifyContent: 'center',
+          gap: 8, marginBottom: 12,
         }}>
-          AI Blink Detection
+          <div style={{
+            fontSize: 20, fontWeight: 700,
+            letterSpacing: '-0.4px',
+          }}>
+            {t.aiModalTitle}
+          </div>
+          <div style={{
+            background: 'linear-gradient(135deg, rgba(99,102,241,0.35), rgba(139,92,246,0.35))',
+            border: '1px solid rgba(139,92,246,0.5)',
+            borderRadius: 6, padding: '2px 8px',
+            fontSize: 9.5, fontWeight: 700,
+            color: '#c4b5fd', letterSpacing: '0.1em',
+            textTransform: 'uppercase',
+          }}>
+            Beta
+          </div>
         </div>
 
         {/* Body */}
@@ -57,8 +108,7 @@ export function AiPromptModal({ imageCount, onScan, onSkip }: Props): JSX.Elemen
           fontSize: 13.5, color: 'rgba(255,255,255,0.48)',
           textAlign: 'center', lineHeight: 1.65, marginBottom: 28,
         }}>
-          QuickD can scan your <strong style={{ color: 'rgba(255,255,255,0.75)' }}>{imageCount} photo{imageCount !== 1 ? 's' : ''}</strong> for
-          closed or half-open eyes and flag them for your review — before you start culling.
+          {t.aiModalBody(imageCount)}
         </div>
 
         {/* Sensitivity picker */}
@@ -68,7 +118,7 @@ export function AiPromptModal({ imageCount, onScan, onSkip }: Props): JSX.Elemen
             textTransform: 'uppercase', color: 'rgba(255,255,255,0.28)',
             marginBottom: 10,
           }}>
-            Detection Sensitivity
+            {t.aiSensitivityLabel}
           </div>
 
           <div style={{ display: 'flex', gap: 8, marginBottom: 10 }}>
@@ -80,14 +130,14 @@ export function AiPromptModal({ imageCount, onScan, onSkip }: Props): JSX.Elemen
                   onClick={() => setSensitivity(s)}
                   style={{
                     flex: 1, padding: '9px 0', borderRadius: 10, cursor: 'pointer',
-                    fontSize: 12.5, fontWeight: 600, textTransform: 'capitalize',
-                    border:      active ? '1.5px solid rgba(99,102,241,0.7)' : '1.5px solid rgba(255,255,255,0.1)',
-                    background:  active ? 'rgba(99,102,241,0.22)' : 'rgba(255,255,255,0.04)',
-                    color:       active ? '#a5b4fc' : 'rgba(255,255,255,0.4)',
-                    transition:  'all 0.15s',
+                    fontSize: 12.5, fontWeight: 600,
+                    border:     active ? '1.5px solid rgba(99,102,241,0.7)' : '1.5px solid rgba(255,255,255,0.1)',
+                    background: active ? 'rgba(99,102,241,0.22)' : 'rgba(255,255,255,0.04)',
+                    color:      active ? '#a5b4fc' : 'rgba(255,255,255,0.4)',
+                    transition: 'all 0.15s',
                   }}
                 >
-                  {s}
+                  {SENS_LABELS[s]}
                 </button>
               )
             })}
@@ -97,7 +147,7 @@ export function AiPromptModal({ imageCount, onScan, onSkip }: Props): JSX.Elemen
             fontSize: 11.5, color: 'rgba(255,255,255,0.3)',
             lineHeight: 1.55, minHeight: 36,
           }}>
-            {DESCRIPTIONS[sensitivity]}
+            {SENS_DESCS[sensitivity]}
           </div>
         </div>
 
@@ -114,7 +164,7 @@ export function AiPromptModal({ imageCount, onScan, onSkip }: Props): JSX.Elemen
               transition: 'background 0.15s',
             }}
           >
-            Skip
+            {t.aiSkip}
           </button>
           <button
             onClick={() => onScan(sensitivity)}
@@ -127,7 +177,7 @@ export function AiPromptModal({ imageCount, onScan, onSkip }: Props): JSX.Elemen
               transition: 'opacity 0.15s',
             }}
           >
-            Scan Photos →
+            {t.aiScan}
           </button>
         </div>
 
@@ -136,11 +186,10 @@ export function AiPromptModal({ imageCount, onScan, onSkip }: Props): JSX.Elemen
           fontSize: 10.5, color: 'rgba(255,255,255,0.18)',
           textAlign: 'center', marginTop: 18, lineHeight: 1.6,
         }}>
-          Requires internet on first use to download the AI model (~30 MB).
-          Subsequent scans work offline.
+          {t.aiDisclaimerInternet}
           <br />
           <span style={{ color: 'rgba(255,255,255,0.12)' }}>
-            Windows users: RAW file scanning unavailable (JPEG only).
+            {t.aiDisclaimerWindows}
           </span>
         </div>
       </motion.div>

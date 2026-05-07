@@ -406,15 +406,29 @@ export function SummaryScreen({
 // ── GridThumb ─────────────────────────────────────────────────────────────────
 // Handles loading/error state per thumbnail cell, including async RAW conversion
 
+const GRID_THUMB_MAX_ATTEMPTS = 4  // 1 initial + 3 retries
+
 function GridThumb({ src, isAi = false }: { src: string; isAi?: boolean }): JSX.Element {
-  const [state, setState] = useState<'loading' | 'loaded' | 'error'>('loading')
+  const [state,   setState]   = useState<'loading' | 'loaded' | 'error'>('loading')
+  const [attempt, setAttempt] = useState(0)
 
   const onLoad = useCallback(() => setState('loaded'), [])
-  const onError = useCallback(() => setState('error'), [])
+  const onError = useCallback(() => {
+    if (attempt < GRID_THUMB_MAX_ATTEMPTS - 1) {
+      // Reset to loading, then increment attempt after a backoff delay.
+      // Incrementing attempt changes the <img key=>, forcing React to remount
+      // the element and issue a fresh protocol request.
+      setState('loading')
+      const delay = 500 * (attempt + 1)   // 500 ms, 1 s, 1.5 s
+      setTimeout(() => setAttempt(a => a + 1), delay)
+    } else {
+      setState('error')
+    }
+  }, [attempt])
 
   return (
     <div style={{ position: 'relative', width: '100%', paddingBottom: '70%', flexShrink: 0, background: 'rgba(0,0,0,0.3)' }}>
-      {/* Loading spinner — shown while RAW converts */}
+      {/* Loading spinner — shown while image/RAW loads or is retrying */}
       {state === 'loading' && (
         <div style={{
           position: 'absolute', inset: 0,
@@ -433,7 +447,7 @@ function GridThumb({ src, isAi = false }: { src: string; isAi?: boolean }): JSX.
         </div>
       )}
 
-      {/* Error placeholder */}
+      {/* Error placeholder — shown only after all retries are exhausted */}
       {state === 'error' && (
         <div style={{
           position: 'absolute', inset: 0,
@@ -445,8 +459,9 @@ function GridThumb({ src, isAi = false }: { src: string; isAi?: boolean }): JSX.
         </div>
       )}
 
-      {/* Actual image */}
+      {/* Actual image — key changes on each retry, forcing a fresh fetch */}
       <img
+        key={attempt}
         src={src}
         draggable={false}
         decoding="async"
