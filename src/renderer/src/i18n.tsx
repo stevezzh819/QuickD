@@ -41,6 +41,20 @@ interface Strings {
   movedToTrash: (n: number) => string
   imagesKept: (n: number) => string
   startOver: string
+  // AiPromptModal
+  aiModalTitle: string
+  aiModalBody: (n: number) => string
+  aiSensitivityLabel: string
+  aiSensLow: string
+  aiSensLowDesc: string
+  aiSensMedium: string
+  aiSensMediumDesc: string
+  aiSensHigh: string
+  aiSensHighDesc: string
+  aiSkip: string
+  aiScan: string
+  aiDisclaimerInternet: string
+  aiDisclaimerWindows: string
 }
 
 const T: Record<Lang, Strings> = {
@@ -76,6 +90,19 @@ const T: Record<Lang, Strings> = {
     movedToTrash: (n) => `${n} file${n !== 1 ? 's' : ''} moved to Trash`,
     imagesKept: (n) => `${n} image${n !== 1 ? 's' : ''} kept`,
     startOver: '← Start over',
+    aiModalTitle: 'AI Blink Detection',
+    aiModalBody: (n) => `QuickD can scan your ${n} photo${n !== 1 ? 's' : ''} for closed or half-open eyes and flag them for your review — before you start culling.`,
+    aiSensitivityLabel: 'Detection Sensitivity',
+    aiSensLow: 'Low',
+    aiSensLowDesc: 'Flags only clearly closed eyes. Fewest false positives.',
+    aiSensMedium: 'Medium',
+    aiSensMediumDesc: 'Flags closed and most half-open eyes. Recommended.',
+    aiSensHigh: 'High',
+    aiSensHighDesc: 'Flags even slightly drooping eyelids. May flag squinting.',
+    aiSkip: 'Skip',
+    aiScan: 'Scan Photos →',
+    aiDisclaimerInternet: 'Requires internet on first use to download the AI model (~30 MB). Subsequent scans work offline.',
+    aiDisclaimerWindows: 'Windows users: RAW file scanning unavailable (JPEG only).',
   },
   zh: {
     appName: '快点儿',
@@ -109,6 +136,19 @@ const T: Record<Lang, Strings> = {
     movedToTrash: (n) => `${n} 个文件已移入废纸篓`,
     imagesKept: (n) => `已保留 ${n} 张图片`,
     startOver: '← 重新开始',
+    aiModalTitle: 'AI 眨眼检测',
+    aiModalBody: (n) => `QuickD 将扫描您的 ${n} 张照片，自动识别闭眼或半闭眼，并在筛图前标记供您审核。`,
+    aiSensitivityLabel: '检测灵敏度',
+    aiSensLow: '低',
+    aiSensLowDesc: '仅标记明显闭眼，误检率最低。',
+    aiSensMedium: '中',
+    aiSensMediumDesc: '标记闭眼及大多数半闭眼，推荐使用。',
+    aiSensHigh: '高',
+    aiSensHighDesc: '连轻微下垂的眼睑也会标记，可能误标眯眼。',
+    aiSkip: '跳过',
+    aiScan: '开始扫描 →',
+    aiDisclaimerInternet: '首次使用需联网下载 AI 模型（约 30 MB），后续扫描可离线进行。',
+    aiDisclaimerWindows: 'Windows 用户：暂不支持 RAW 文件扫描（仅限 JPEG）。',
   },
 }
 

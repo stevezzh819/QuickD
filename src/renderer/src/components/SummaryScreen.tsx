@@ -5,11 +5,12 @@ import bmcLogo from '../assets/bmc-logo.png'
 import { toLocalSrc } from './SwipeCard'
 
 interface Props {
-  totalImages: number
-  toDeletePaths: string[]
-  elapsedMs: number
+  totalImages:    number
+  toDeletePaths:  string[]
+  aiMarkedPaths?: string[]   // paths flagged by AI blink detection
+  elapsedMs:      number
   onConfirmDelete: () => Promise<void>
-  onBack: () => void
+  onBack:      () => void
   onStartOver: () => void
 }
 
@@ -29,11 +30,13 @@ function basename(filePath: string): string {
 export function SummaryScreen({
   totalImages,
   toDeletePaths,
+  aiMarkedPaths = [],
   elapsedMs,
   onConfirmDelete,
   onBack,
   onStartOver,
 }: Props): JSX.Element {
+  const aiMarkedSet = new Set(aiMarkedPaths)
   const [isDeleting, setIsDeleting] = useState(false)
   const [isDone, setIsDone] = useState(false)
   const t = useT()
@@ -242,14 +245,18 @@ export function SummaryScreen({
                   style={{
                     borderRadius: 8,
                     overflow: 'hidden',
-                    border: '1px solid rgba(255,69,58,0.3)',
-                    background: 'rgba(255,69,58,0.06)',
+                    border: aiMarkedSet.has(filePath)
+                      ? '1px solid rgba(59,130,246,0.4)'
+                      : '1px solid rgba(255,69,58,0.3)',
+                    background: aiMarkedSet.has(filePath)
+                      ? 'rgba(59,130,246,0.06)'
+                      : 'rgba(255,69,58,0.06)',
                     display: 'flex',
                     flexDirection: 'column',
                   }}
                 >
                   {/* Thumbnail */}
-                  <GridThumb src={toLocalSrc(filePath)} />
+                  <GridThumb src={toLocalSrc(filePath)} isAi={aiMarkedSet.has(filePath)} />
                   {/* Filename */}
                   <div
                     style={{
@@ -399,15 +406,29 @@ export function SummaryScreen({
 // ── GridThumb ─────────────────────────────────────────────────────────────────
 // Handles loading/error state per thumbnail cell, including async RAW conversion
 
-function GridThumb({ src }: { src: string }): JSX.Element {
-  const [state, setState] = useState<'loading' | 'loaded' | 'error'>('loading')
+const GRID_THUMB_MAX_ATTEMPTS = 4  // 1 initial + 3 retries
+
+function GridThumb({ src, isAi = false }: { src: string; isAi?: boolean }): JSX.Element {
+  const [state,   setState]   = useState<'loading' | 'loaded' | 'error'>('loading')
+  const [attempt, setAttempt] = useState(0)
 
   const onLoad = useCallback(() => setState('loaded'), [])
-  const onError = useCallback(() => setState('error'), [])
+  const onError = useCallback(() => {
+    if (attempt < GRID_THUMB_MAX_ATTEMPTS - 1) {
+      // Reset to loading, then increment attempt after a backoff delay.
+      // Incrementing attempt changes the <img key=>, forcing React to remount
+      // the element and issue a fresh protocol request.
+      setState('loading')
+      const delay = 500 * (attempt + 1)   // 500 ms, 1 s, 1.5 s
+      setTimeout(() => setAttempt(a => a + 1), delay)
+    } else {
+      setState('error')
+    }
+  }, [attempt])
 
   return (
     <div style={{ position: 'relative', width: '100%', paddingBottom: '70%', flexShrink: 0, background: 'rgba(0,0,0,0.3)' }}>
-      {/* Loading spinner — shown while RAW converts */}
+      {/* Loading spinner — shown while image/RAW loads or is retrying */}
       {state === 'loading' && (
         <div style={{
           position: 'absolute', inset: 0,
@@ -426,7 +447,7 @@ function GridThumb({ src }: { src: string }): JSX.Element {
         </div>
       )}
 
-      {/* Error placeholder */}
+      {/* Error placeholder — shown only after all retries are exhausted */}
       {state === 'error' && (
         <div style={{
           position: 'absolute', inset: 0,
@@ -438,8 +459,9 @@ function GridThumb({ src }: { src: string }): JSX.Element {
         </div>
       )}
 
-      {/* Actual image */}
+      {/* Actual image — key changes on each retry, forcing a fresh fetch */}
       <img
+        key={attempt}
         src={src}
         draggable={false}
         decoding="async"
@@ -455,19 +477,22 @@ function GridThumb({ src }: { src: string }): JSX.Element {
         }}
       />
 
-      {/* Red tint overlay */}
+      {/* Tint overlay */}
       {state === 'loaded' && (
-        <div style={{ position: 'absolute', inset: 0, background: 'rgba(255,69,58,0.12)' }} />
+        <div style={{
+          position: 'absolute', inset: 0,
+          background: isAi ? 'rgba(59,130,246,0.15)' : 'rgba(255,69,58,0.12)',
+        }} />
       )}
 
-      {/* Delete badge */}
+      {/* Badge */}
       <div style={{
         position: 'absolute', top: 5, right: 5,
-        background: 'rgba(255,69,58,0.85)',
-        borderRadius: 4, padding: '1px 5px',
+        background: isAi ? 'rgba(59,130,246,0.88)' : 'rgba(255,69,58,0.85)',
+        borderRadius: 4, padding: '1px 6px',
         fontSize: 9, fontWeight: 700, color: '#fff', letterSpacing: '0.06em',
       }}>
-        ✕
+        {isAi ? 'AI' : '✕'}
       </div>
     </div>
   )
