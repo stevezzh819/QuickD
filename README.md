@@ -43,7 +43,7 @@ As photographers, delivering unedited images often means hours of tedious cullin
 - **Summary grid** — review every file queued for deletion; AI-flagged (blue) and manually-flagged (red) images distinguished visually
 - **Session timer** — see exactly how long your cull took
 - **Drag & drop** — drop a folder onto the app to start immediately
-- **Bilingual** — English and 中文 fully supported, including all AI screens
+- **Bilingual** — English and 中文 fully supported
 
 ---
 
