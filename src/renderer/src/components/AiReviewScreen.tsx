@@ -1,12 +1,13 @@
 import { useState, useCallback, useEffect } from 'react'
 import { motion, AnimatePresence } from 'framer-motion'
 import { toLocalSrc } from './SwipeCard'
-import type { ScanResult } from '../hooks/useFaceDetection'
+import { ISSUE_LABEL, ISSUE_SHORT_LABEL } from '../ai/types'
+import type { AiFinding, AiIssueType, AiScanResult } from '../ai/types'
 
 interface Props {
-  result:      ScanResult
+  result:      AiScanResult
   totalImages: number
-  onConfirm:   (markedPaths: string[]) => void
+  onConfirm:   (markedFindings: AiFinding[]) => void
   onRescan:    () => void
 }
 
@@ -14,8 +15,23 @@ function basename(p: string): string {
   return p.split(/[\\/]/).pop() ?? p
 }
 
+function countIssueTypes(findings: AiFinding[]): Partial<Record<AiIssueType, number>> {
+  const counts: Partial<Record<AiIssueType, number>> = {}
+  for (const finding of findings) {
+    const uniqueTypes = new Set(finding.issues.map(issue => issue.type))
+    for (const type of uniqueTypes) {
+      counts[type] = (counts[type] ?? 0) + 1
+    }
+  }
+  return counts
+}
+
+function primaryIssue(finding: AiFinding): AiIssueType {
+  return finding.issues[0]?.type ?? 'weird_composition'
+}
+
 export function AiReviewScreen({ result, totalImages, onConfirm, onRescan }: Props): JSX.Element {
-  // Paths the user has un-flagged (they reviewed and think the eye is fine)
+  // Paths the user has un-flagged after reviewing the AI quality finding.
   const [cleared,     setCleared]     = useState<Set<string>>(new Set())
   // Path currently open in the full-screen lightbox
   const [previewPath, setPreviewPath] = useState<string | null>(null)
@@ -38,7 +54,8 @@ export function AiReviewScreen({ result, totalImages, onConfirm, onRescan }: Pro
     })
   }, [])
 
-  const toMark = result.flagged.filter(p => !cleared.has(p))
+  const toMark = result.findings.filter(finding => !cleared.has(finding.path))
+  const issueCounts = countIssueTypes(result.findings)
 
   return (
     <div
@@ -70,7 +87,7 @@ export function AiReviewScreen({ result, totalImages, onConfirm, onRescan }: Pro
               AI
             </div>
             <div style={{ fontSize: 22, fontWeight: 700, letterSpacing: '-0.4px' }}>
-              Blink Detection Results
+              AI Quality Scan Results
             </div>
             {result.cancelled && (
               <div style={{
@@ -84,15 +101,15 @@ export function AiReviewScreen({ result, totalImages, onConfirm, onRescan }: Pro
           </div>
 
           <div style={{ fontSize: 13, color: 'rgba(255,255,255,0.42)', lineHeight: 1.65 }}>
-            {result.flagged.length === 0
-              ? `No blink photos found across ${totalImages} scanned. All eyes appear open! 🎉`
-              : `Found ${result.flagged.length} photo${result.flagged.length !== 1 ? 's' : ''} with closed or half-open eyes out of ${totalImages} scanned.`}
+            {result.findings.length === 0
+              ? `No quality issues found across ${totalImages} scanned photos.`
+              : `Found ${result.findings.length} photo${result.findings.length !== 1 ? 's' : ''} with likely quality issues out of ${totalImages} scanned.`}
             {result.noFaceCount > 0 &&
               ` ${result.noFaceCount} photo${result.noFaceCount !== 1 ? 's' : ''} had no detectable face and were skipped.`}
           </div>
-          {result.flagged.length > 0 && (
+          {result.findings.length > 0 && (
             <div style={{ fontSize: 11.5, color: 'rgba(255,255,255,0.25)', marginTop: 5 }}>
-              Click any photo to un-flag it if the eyes look normal to you.
+              Click any photo to clear it if the AI finding is not a reject.
             </div>
           )}
         </motion.div>
@@ -103,14 +120,26 @@ export function AiReviewScreen({ result, totalImages, onConfirm, onRescan }: Pro
           transition={{ delay: 0.07, duration: 0.35, ease: [0.22, 1, 0.36, 1] }}
           style={{ display: 'flex', gap: 10, flexShrink: 0 }}
         >
-          <StatCard value={result.flagged.length} label="AI Flagged"    color="#60a5fa" />
+          <StatCard value={result.findings.length} label="AI Flagged"    color="#60a5fa" />
           <StatCard value={cleared.size}          label="Cleared by you" color="#30d158" />
           <StatCard value={toMark.length}         label="Will be marked" color="#f87171" />
           <StatCard value={result.noFaceCount}    label="No face / skipped" color="rgba(255,255,255,0.35)" />
         </motion.div>
 
+        {result.findings.length > 0 && (
+          <motion.div
+            initial={{ opacity: 0, y: 8 }} animate={{ opacity: 1, y: 0 }}
+            transition={{ delay: 0.1, duration: 0.3 }}
+            style={{ display: 'flex', gap: 8, flexWrap: 'wrap', flexShrink: 0 }}
+          >
+            {(Object.keys(issueCounts) as AiIssueType[]).map(type => (
+              <IssueChip key={type} type={type} count={issueCounts[type] ?? 0} />
+            ))}
+          </motion.div>
+        )}
+
         {/* ── Grid or empty state ── */}
-        {result.flagged.length > 0 ? (
+        {result.findings.length > 0 ? (
           <motion.div
             initial={{ opacity: 0 }} animate={{ opacity: 1 }}
             transition={{ delay: 0.12 }}
@@ -138,8 +167,10 @@ export function AiReviewScreen({ result, totalImages, onConfirm, onRescan }: Pro
               gridTemplateColumns: 'repeat(auto-fill, minmax(130px, 1fr))',
               gap: 10, alignContent: 'start',
             }}>
-              {result.flagged.map((filePath, i) => {
+              {result.findings.map((finding, i) => {
+                const filePath = finding.path
                 const isCleared = cleared.has(filePath)
+                const mainIssue = primaryIssue(finding)
                 return (
                   <motion.div
                     key={filePath}
@@ -182,7 +213,7 @@ export function AiReviewScreen({ result, totalImages, onConfirm, onRescan }: Pro
                         transition: 'background 0.15s',
                         pointerEvents: 'none',
                       }} />
-                      {/* BLINK / OK badge — top right */}
+                      {/* Issue / OK badge — top right */}
                       <div style={{
                         position: 'absolute', top: 5, right: 5,
                         background: isCleared
@@ -192,7 +223,7 @@ export function AiReviewScreen({ result, totalImages, onConfirm, onRescan }: Pro
                         fontSize: 9, fontWeight: 700, color: '#fff', letterSpacing: '0.07em',
                         transition: 'background 0.15s',
                       }}>
-                        {isCleared ? '✓ OK' : 'BLINK'}
+                        {isCleared ? '✓ OK' : ISSUE_SHORT_LABEL[mainIssue]}
                       </div>
 
                       {/* Expand button — bottom right */}
@@ -221,6 +252,34 @@ export function AiReviewScreen({ result, totalImages, onConfirm, onRescan }: Pro
 
                     {/* Filename */}
                     <div style={{
+                      display: 'flex',
+                      flexWrap: 'wrap',
+                      gap: 4,
+                      padding: '6px 7px 0',
+                      minHeight: 22,
+                    }}>
+                      {finding.issues.slice(0, 3).map((issue, issueIndex) => (
+                        <span
+                          key={`${filePath}-${issue.type}-${issueIndex}`}
+                          title={issue.message}
+                          style={{
+                            borderRadius: 4,
+                            padding: '2px 5px',
+                            background: issue.severity === 'high'
+                              ? 'rgba(248,113,113,0.16)'
+                              : 'rgba(96,165,250,0.14)',
+                            color: issue.severity === 'high' ? '#fca5a5' : '#93c5fd',
+                            fontSize: 8.5,
+                            fontWeight: 700,
+                            letterSpacing: '0.04em',
+                            lineHeight: 1,
+                          }}
+                        >
+                          {ISSUE_SHORT_LABEL[issue.type]}
+                        </span>
+                      ))}
+                    </div>
+                    <div style={{
                       padding: '5px 7px', fontSize: 10,
                       color: isCleared ? 'rgba(255,255,255,0.3)' : 'rgba(255,255,255,0.55)',
                       fontFamily: "'SF Mono','Menlo',monospace",
@@ -240,9 +299,9 @@ export function AiReviewScreen({ result, totalImages, onConfirm, onRescan }: Pro
             flexDirection: 'column', gap: 14,
           }}>
             <div style={{ fontSize: 48 }}>🎉</div>
-            <div style={{ fontSize: 17, fontWeight: 600 }}>All eyes open!</div>
+            <div style={{ fontSize: 17, fontWeight: 600 }}>No quality issues found</div>
             <div style={{ fontSize: 13, color: 'rgba(255,255,255,0.38)', textAlign: 'center' }}>
-              No blink photos detected. Proceed to culling.
+              Proceed to culling with the full image set.
             </div>
           </div>
         )}
@@ -366,6 +425,37 @@ function StatCard({ value, label, color }: { value: number; label: string; color
       <div style={{ fontSize: 10, color: 'rgba(255,255,255,0.28)', marginTop: 4, fontWeight: 500 }}>
         {label}
       </div>
+    </div>
+  )
+}
+
+function IssueChip({ type, count }: { type: AiIssueType; count: number }): JSX.Element {
+  return (
+    <div style={{
+      display: 'inline-flex',
+      alignItems: 'center',
+      gap: 6,
+      borderRadius: 7,
+      padding: '5px 8px',
+      background: 'rgba(255,255,255,0.045)',
+      border: '1px solid rgba(255,255,255,0.075)',
+      color: 'rgba(255,255,255,0.58)',
+      fontSize: 10.5,
+      fontWeight: 600,
+      lineHeight: 1,
+    }}>
+      <span>{ISSUE_LABEL[type]}</span>
+      <span style={{
+        minWidth: 18,
+        textAlign: 'center',
+        borderRadius: 999,
+        padding: '2px 5px',
+        background: 'rgba(96,165,250,0.16)',
+        color: '#93c5fd',
+        fontVariantNumeric: 'tabular-nums',
+      }}>
+        {count}
+      </span>
     </div>
   )
 }

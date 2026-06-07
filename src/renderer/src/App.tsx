@@ -6,10 +6,11 @@ import { SummaryScreen }     from './components/SummaryScreen'
 import { AiPromptModal }     from './components/AiPromptModal'
 import { AiScanningScreen }  from './components/AiScanningScreen'
 import { AiReviewScreen }    from './components/AiReviewScreen'
+import { SdCardImportModal } from './components/SdCardImportModal'
 import { LangProvider }      from './i18n'
-import { useFaceDetection }  from './hooks/useFaceDetection'
+import { useAiQualityScan }  from './ai/useAiQualityScan'
 import type { AppScreen }    from './types'
-import type { ScanSensitivity } from './hooks/useFaceDetection'
+import type { AiFinding, ScanSensitivity } from './ai/types'
 
 interface Session {
   folderPath: string
@@ -28,15 +29,69 @@ export default function App(): JSX.Element {
   const [session,      setSession]      = useState<Session | null>(null)
   const [toDeletePaths, setToDeletePaths] = useState<string[]>([])
   const [elapsedMs,    setElapsedMs]    = useState(0)
-  // Paths confirmed by the AI review screen — filtered out of culling queue
-  const [aiMarked,     setAiMarked]     = useState<string[]>([])
+  // Findings confirmed by the AI review screen — filtered out of culling queue
+  const [aiMarked,     setAiMarked]     = useState<AiFinding[]>([])
+  const [sdCardCandidates, setSdCardCandidates] = useState<SdCardCandidate[]>([])
+  const [importDestination, setImportDestination] = useState('')
+  const [sdImportDismissed, setSdImportDismissed] = useState(false)
 
   const cullingStartRef = useRef<number>(0)
+  const sdCardCheckInFlightRef = useRef(false)
 
   const {
     status: aiStatus, progress, scannedCount, currentFile,
     result: aiResult, scan, cancel: cancelScan, reset: resetScan,
-  } = useFaceDetection()
+  } = useAiQualityScan()
+
+  // ── Launch SD-card import prompt ───────────────────────────────────────────
+  useEffect(() => {
+    if (screen !== 'welcome' || sdImportDismissed || sdCardCandidates.length > 0) return
+    let cancelled = false
+    const timeoutIds: number[] = []
+
+    const checkForSdCards = async (): Promise<void> => {
+      if (sdCardCheckInFlightRef.current) return
+      sdCardCheckInFlightRef.current = true
+      try {
+        const [defaultDestination, candidates] = await Promise.all([
+          window.api.getDefaultImportDestination(),
+          window.api.detectSdCards(),
+        ])
+        if (cancelled) return
+        setImportDestination(defaultDestination)
+        if (candidates.length > 0) setSdCardCandidates(candidates)
+      } catch {
+        if (!cancelled) setSdCardCandidates([])
+      } finally {
+        sdCardCheckInFlightRef.current = false
+      }
+    }
+
+    const handleDetectedCandidates = (candidates: SdCardCandidate[]): void => {
+      if (cancelled || candidates.length === 0) return
+      setSdCardCandidates(candidates)
+      if (!importDestination) {
+        window.api.getDefaultImportDestination()
+          .then((defaultDestination) => {
+            if (!cancelled) setImportDestination(defaultDestination)
+          })
+          .catch(() => {})
+      }
+    }
+
+    const removeSdCardDetectedListener = window.api.onSdCardDetected(handleDetectedCandidates)
+    checkForSdCards()
+    timeoutIds.push(window.setTimeout(checkForSdCards, 300))
+    timeoutIds.push(window.setTimeout(checkForSdCards, 1000))
+    const intervalId = window.setInterval(checkForSdCards, 2000)
+
+    return () => {
+      cancelled = true
+      removeSdCardDetectedListener()
+      timeoutIds.forEach(window.clearTimeout)
+      window.clearInterval(intervalId)
+    }
+  }, [screen, sdImportDismissed, sdCardCandidates.length, importDestination])
 
   // ── Navigate to AI review when scan finishes/cancels ──────────────────────
   useEffect(() => {
@@ -54,6 +109,12 @@ export default function App(): JSX.Element {
     setScreen('ai-prompt')
   }
 
+  const handleSdImportComplete = (result: ImportResult, images: string[]): void => {
+    setSdCardCandidates([])
+    setSdImportDismissed(true)
+    handleFolderSelected(result.jpegFolder, images)
+  }
+
   // ── AI prompt handlers ─────────────────────────────────────────────────────
   const handleSkipAi = (): void => {
     cullingStartRef.current = Date.now()
@@ -67,8 +128,8 @@ export default function App(): JSX.Element {
   }
 
   // ── AI review handlers ─────────────────────────────────────────────────────
-  const handleAiConfirm = (confirmedPaths: string[]): void => {
-    setAiMarked(confirmedPaths)
+  const handleAiConfirm = (confirmedFindings: AiFinding[]): void => {
+    setAiMarked(confirmedFindings)
     cullingStartRef.current = Date.now()
     setScreen('culling')
   }
@@ -79,15 +140,15 @@ export default function App(): JSX.Element {
   }
 
   // ── Culling / summary handlers ─────────────────────────────────────────────
-  // Images shown in culling = all images MINUS AI-flagged ones (rule #7)
+  // Images shown in culling = all images MINUS AI-confirmed quality rejects.
   const cullingImages = session
-    ? session.images.filter(p => !aiMarked.includes(p))
+    ? session.images.filter(p => !aiMarked.some(finding => finding.path === p))
     : []
 
   const handleCullingDone = (manuallyDeleted: string[]): void => {
     setElapsedMs(Date.now() - cullingStartRef.current)
     // Combine AI-marked + manually deleted for the summary
-    setToDeletePaths([...aiMarked, ...manuallyDeleted])
+    setToDeletePaths([...aiMarked.map(finding => finding.path), ...manuallyDeleted])
     setScreen('summary')
   }
 
@@ -152,6 +213,17 @@ export default function App(): JSX.Element {
           </motion.div>
         )}
 
+        <AnimatePresence>
+          {screen === 'welcome' && sdCardCandidates.length > 0 && importDestination && !sdImportDismissed && (
+            <SdCardImportModal
+              candidates={sdCardCandidates}
+              defaultDestination={importDestination}
+              onDismiss={() => setSdImportDismissed(true)}
+              onImported={handleSdImportComplete}
+            />
+          )}
+        </AnimatePresence>
+
         <AnimatePresence mode="wait">
 
           {screen === 'welcome' && (
@@ -200,7 +272,7 @@ export default function App(): JSX.Element {
               <SummaryScreen
                 totalImages={session.images.length}
                 toDeletePaths={toDeletePaths}
-                aiMarkedPaths={aiMarked}
+                aiFindings={aiMarked}
                 elapsedMs={elapsedMs}
                 onConfirmDelete={handleConfirmDelete}
                 onBack={handleBackFromSummary}

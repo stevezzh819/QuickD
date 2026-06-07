@@ -1,7 +1,7 @@
 import { useState } from 'react'
 import { motion } from 'framer-motion'
 import { useT, useLang } from '../i18n'
-import type { ScanSensitivity } from '../hooks/useFaceDetection'
+import type { ScanSensitivity } from '../ai/types'
 
 interface Props {
   imageCount: number

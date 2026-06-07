@@ -1,6 +1,6 @@
 import { motion } from 'framer-motion'
 import { toLocalSrc } from './SwipeCard'
-import type { ScanStatus } from '../hooks/useFaceDetection'
+import type { ScanStatus } from '../ai/types'
 
 interface Props {
   status:       ScanStatus
@@ -18,7 +18,7 @@ function basename(p: string): string {
 const STATUS_LABEL: Partial<Record<ScanStatus, string>> = {
   'downloading-model': 'Downloading AI Model…',
   'loading-model':     'Loading AI Model…',
-  'scanning':          'Scanning for Blinks…',
+  'scanning':          'Scanning Image Quality…',
 }
 
 export function AiScanningScreen({

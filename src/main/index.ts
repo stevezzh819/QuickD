@@ -1,14 +1,49 @@
 import { app, shell, BrowserWindow, ipcMain, dialog, protocol } from 'electron'
-import { join } from 'path'
-import { readdir } from 'fs/promises'
-import { readFile, unlink } from 'fs/promises'
+import { basename, extname, join, parse } from 'path'
+import { homedir, tmpdir } from 'os'
+import { FSWatcher, watch } from 'fs'
+import { readdir, stat } from 'fs/promises'
+import { access, copyFile, mkdir, readFile, unlink } from 'fs/promises'
 import { execFile } from 'child_process'
 import { promisify } from 'util'
-import { tmpdir } from 'os'
 import { is } from '@electron-toolkit/utils'
 
 const execFileAsync = promisify(execFile)
 const isMac = process.platform === 'darwin'
+
+type ImportBucket = 'jpeg' | 'raw' | 'video'
+
+interface ImportableFile {
+  sourcePath: string
+  bucket: ImportBucket
+}
+
+interface SdCardCandidate {
+  id: string
+  name: string
+  volumePath: string
+  dcimPath: string
+  counts: Record<ImportBucket, number>
+  total: number
+}
+
+interface ImportProgress {
+  importId: string
+  copied: number
+  total: number
+  currentFile?: string
+  counts: Record<ImportBucket, number>
+}
+
+interface ImportResult {
+  workingFolder: string
+  jpegFolder: string
+  counts: Record<ImportBucket, number>
+  total: number
+}
+
+let volumeWatcher: FSWatcher | null = null
+let volumeWatchTimer: NodeJS.Timeout | null = null
 
 // Must be called before app is ready
 protocol.registerSchemesAsPrivileged([
@@ -68,6 +103,10 @@ const JPEG_CACHE = new Map<string, Buffer>()
 const JPEG_CACHE_MAX = 20
 const JPEG_IN_FLIGHT = new Map<string, Promise<Buffer>>()
 
+function bufferToArrayBuffer(buffer: Buffer): ArrayBuffer {
+  return buffer.buffer.slice(buffer.byteOffset, buffer.byteOffset + buffer.byteLength) as ArrayBuffer
+}
+
 async function getJpegBuffer(filePath: string): Promise<Buffer> {
   // 1. Cache hit
   const cached = JPEG_CACHE.get(filePath)
@@ -115,6 +154,209 @@ const RAW_EXTENSIONS = new Set([
   'mef',                  // Mamiya
   'mos',                  // Leaf / Capture One
 ])
+
+const JPEG_EXTENSIONS = new Set(['jpg', 'jpeg'])
+const VIDEO_EXTENSIONS = new Set(['mov', 'mp4'])
+const IMPORT_SUBFOLDERS = ['DELIVERED', 'EDITED', 'JPEG', 'RAW', 'SELECTS', 'VIDEO'] as const
+
+function emptyImportCounts(): Record<ImportBucket, number> {
+  return { jpeg: 0, raw: 0, video: 0 }
+}
+
+function getImportBucket(filePath: string): ImportBucket | null {
+  const ext = extname(filePath).slice(1).toLowerCase()
+  if (JPEG_EXTENSIONS.has(ext)) return 'jpeg'
+  if (RAW_EXTENSIONS.has(ext)) return 'raw'
+  if (VIDEO_EXTENSIONS.has(ext)) return 'video'
+  return null
+}
+
+async function pathExists(path: string): Promise<boolean> {
+  try {
+    await access(path)
+    return true
+  } catch {
+    return false
+  }
+}
+
+async function scanImportableFiles(rootPath: string): Promise<ImportableFile[]> {
+  const files: ImportableFile[] = []
+
+  async function walk(folderPath: string): Promise<void> {
+    let entries: Awaited<ReturnType<typeof readdir>>
+    try {
+      entries = await readdir(folderPath, { withFileTypes: true })
+    } catch {
+      return
+    }
+
+    for (const entry of entries) {
+      if (entry.name.startsWith('.')) continue
+      const entryPath = join(folderPath, entry.name)
+      if (entry.isDirectory()) {
+        await walk(entryPath)
+        continue
+      }
+      if (!entry.isFile()) continue
+      const bucket = getImportBucket(entryPath)
+      if (bucket) files.push({ sourcePath: entryPath, bucket })
+    }
+  }
+
+  await walk(rootPath)
+  return files
+}
+
+function summarizeImportableFiles(files: ImportableFile[]): Record<ImportBucket, number> {
+  const counts = emptyImportCounts()
+  for (const file of files) counts[file.bucket]++
+  return counts
+}
+
+function sanitizeEventName(eventName: string): string {
+  return eventName
+    .trim()
+    .replace(/[<>:"/\\|?*\x00-\x1F]/g, '_')
+    .replace(/\s+/g, '_')
+    .replace(/_+/g, '_')
+    .replace(/^_+|_+$/g, '')
+}
+
+function dateStamp(date = new Date()): string {
+  const year = date.getFullYear()
+  const month = String(date.getMonth() + 1).padStart(2, '0')
+  const day = String(date.getDate()).padStart(2, '0')
+  return `${year}${month}${day}`
+}
+
+async function uniqueFolderPath(parentPath: string, folderName: string): Promise<string> {
+  let candidate = join(parentPath, folderName)
+  let suffix = 2
+  while (await pathExists(candidate)) {
+    candidate = join(parentPath, `${folderName}_${suffix}`)
+    suffix++
+  }
+  return candidate
+}
+
+async function uniqueFilePath(folderPath: string, originalName: string): Promise<string> {
+  const parsed = parse(originalName)
+  let candidate = join(folderPath, originalName)
+  let suffix = 2
+  while (await pathExists(candidate)) {
+    candidate = join(folderPath, `${parsed.name}_${suffix}${parsed.ext}`)
+    suffix++
+  }
+  return candidate
+}
+
+function bucketFolder(bucket: ImportBucket): 'JPEG' | 'RAW' | 'VIDEO' {
+  if (bucket === 'jpeg') return 'JPEG'
+  if (bucket === 'raw') return 'RAW'
+  return 'VIDEO'
+}
+
+async function findRawPairsForJpeg(jpegPath: string): Promise<string[]> {
+  const parsed = parse(jpegPath)
+  if (basename(parsed.dir).toLowerCase() !== 'jpeg') return []
+
+  const rawFolder = join(parsed.dir, '..', 'RAW')
+  try {
+    const rawStats = await stat(rawFolder)
+    if (!rawStats.isDirectory()) return []
+  } catch {
+    return []
+  }
+
+  const expectedStem = parsed.name.toLowerCase()
+  try {
+    const entries = await readdir(rawFolder, { withFileTypes: true })
+    return entries
+      .filter(entry => {
+        if (!entry.isFile()) return false
+        const rawParsed = parse(entry.name)
+        return rawParsed.name.toLowerCase() === expectedStem
+          && RAW_EXTENSIONS.has(rawParsed.ext.slice(1).toLowerCase())
+      })
+      .map(entry => join(rawFolder, entry.name))
+  } catch {
+    return []
+  }
+}
+
+async function findSdCardCandidates(): Promise<SdCardCandidate[]> {
+  if (!isMac) return []
+
+  let volumes: Awaited<ReturnType<typeof readdir>>
+  try {
+    volumes = await readdir('/Volumes', { withFileTypes: true })
+  } catch {
+    return []
+  }
+
+  const candidates: SdCardCandidate[] = []
+  for (const volume of volumes) {
+    if (!volume.isDirectory()) continue
+    const volumePath = join('/Volumes', volume.name)
+    const dcimPath = join(volumePath, 'DCIM')
+
+    try {
+      const dcimStats = await stat(dcimPath)
+      if (!dcimStats.isDirectory()) continue
+    } catch {
+      continue
+    }
+
+    const files = await scanImportableFiles(dcimPath)
+    if (files.length === 0) continue
+
+    candidates.push({
+      id: volumePath,
+      name: volume.name,
+      volumePath,
+      dcimPath,
+      counts: summarizeImportableFiles(files),
+      total: files.length,
+    })
+  }
+
+  return candidates
+}
+
+function broadcastSdCardCandidates(candidates: SdCardCandidate[]): void {
+  if (candidates.length === 0) return
+  for (const win of BrowserWindow.getAllWindows()) {
+    if (!win.isDestroyed()) {
+      win.webContents.send('import:sd-card-detected', candidates)
+    }
+  }
+}
+
+function scheduleSdCardDetection(delayMs = 300): void {
+  if (volumeWatchTimer) clearTimeout(volumeWatchTimer)
+  volumeWatchTimer = setTimeout(() => {
+    volumeWatchTimer = null
+    findSdCardCandidates()
+      .then(broadcastSdCardCandidates)
+      .catch(() => {})
+  }, delayMs)
+}
+
+function startVolumeWatcher(): void {
+  if (!isMac || volumeWatcher) return
+  try {
+    volumeWatcher = watch('/Volumes', () => {
+      scheduleSdCardDetection()
+    })
+    volumeWatcher.on('error', () => {
+      volumeWatcher?.close()
+      volumeWatcher = null
+    })
+  } catch {
+    volumeWatcher = null
+  }
+}
 
 // LRU cache — max 40 converted JPEGs (~60–120 MB RAM)
 const RAW_CACHE = new Map<string, Buffer>()
@@ -211,7 +453,7 @@ app.whenReady().then(() => {
       }
       try {
         const buffer = await getOrConvertRaw(filePath)
-        return new Response(buffer, {
+        return new Response(bufferToArrayBuffer(buffer), {
           status: 200,
           headers: { 'Content-Type': 'image/jpeg', 'Cache-Control': 'no-store' },
         })
@@ -226,7 +468,7 @@ app.whenReady().then(() => {
     const mimeType = MIME[ext] ?? 'application/octet-stream'
     try {
       const data = await getJpegBuffer(filePath)
-      return new Response(data, {
+      return new Response(bufferToArrayBuffer(data), {
         status: 200,
         headers: { 'Content-Type': mimeType, 'Cache-Control': 'max-age=31536000, immutable' },
       })
@@ -237,13 +479,29 @@ app.whenReady().then(() => {
   })
 
   createWindow()
+  startVolumeWatcher()
+  scheduleSdCardDetection(0)
 
   app.on('activate', () => {
-    if (BrowserWindow.getAllWindows().length === 0) createWindow()
+    if (BrowserWindow.getAllWindows().length === 0) {
+      createWindow()
+      scheduleSdCardDetection(0)
+    }
   })
 })
 
 app.on('window-all-closed', () => { app.quit() })
+
+app.on('before-quit', () => {
+  if (volumeWatchTimer) {
+    clearTimeout(volumeWatchTimer)
+    volumeWatchTimer = null
+  }
+  if (volumeWatcher) {
+    volumeWatcher.close()
+    volumeWatcher = null
+  }
+})
 
 // ── IPC Handlers ──────────────────────────────────────────────────────────────
 
@@ -267,6 +525,87 @@ ipcMain.handle('dialog:select-folder', async () => {
   })
   return canceled ? null : filePaths[0]
 })
+
+ipcMain.handle('dialog:select-import-destination', async (_event, defaultPath?: string) => {
+  const { canceled, filePaths } = await dialog.showOpenDialog({
+    properties: ['openDirectory', 'createDirectory'],
+    title: 'Choose where QuickD should create the working folder',
+    buttonLabel: 'Choose Location',
+    defaultPath: defaultPath || join(homedir(), 'Desktop'),
+  })
+  return canceled ? null : filePaths[0]
+})
+
+ipcMain.handle('import:get-default-destination', async () => {
+  return join(homedir(), 'Desktop')
+})
+
+ipcMain.handle('import:detect-sd-cards', async () => {
+  return findSdCardCandidates()
+})
+
+ipcMain.handle(
+  'import:from-sd-card',
+  async (
+    event,
+    args: { importId: string; cardId: string; destinationPath: string; eventName: string }
+  ): Promise<ImportResult> => {
+    const sanitizedName = sanitizeEventName(args.eventName)
+    if (!sanitizedName) {
+      throw new Error('Event name is required.')
+    }
+
+    const candidate = (await findSdCardCandidates()).find(card => card.id === args.cardId)
+    if (!candidate) {
+      throw new Error('SD card is no longer available.')
+    }
+
+    const importableFiles = await scanImportableFiles(candidate.dcimPath)
+    if (importableFiles.length === 0) {
+      throw new Error('No supported files were found in the SD card DCIM folder.')
+    }
+
+    const folderName = `${dateStamp()}_${sanitizedName}`
+    const workingFolder = await uniqueFolderPath(args.destinationPath, folderName)
+    await mkdir(workingFolder, { recursive: true })
+    for (const folder of IMPORT_SUBFOLDERS) {
+      await mkdir(join(workingFolder, folder), { recursive: true })
+    }
+
+    const counts = emptyImportCounts()
+    const total = importableFiles.length
+    let copied = 0
+
+    const sendProgress = (currentFile?: string): void => {
+      const progress: ImportProgress = {
+        importId: args.importId,
+        copied,
+        total,
+        currentFile,
+        counts: { ...counts },
+      }
+      event.sender.send('import:progress', progress)
+    }
+
+    sendProgress()
+
+    for (const file of importableFiles) {
+      const destinationFolder = join(workingFolder, bucketFolder(file.bucket))
+      const destinationPath = await uniqueFilePath(destinationFolder, basename(file.sourcePath))
+      await copyFile(file.sourcePath, destinationPath)
+      copied++
+      counts[file.bucket]++
+      sendProgress(basename(file.sourcePath))
+    }
+
+    return {
+      workingFolder,
+      jpegFolder: join(workingFolder, 'JPEG'),
+      counts,
+      total,
+    }
+  }
+)
 
 // Derive the supported-extension regex from RAW_EXTENSIONS so there is only
 // one authoritative list in this file. JPEG/PNG added explicitly.
@@ -303,7 +642,15 @@ ipcMain.handle('fs:get-images', async (_event, folderPath: string) => {
 
 ipcMain.handle('fs:delete-files', async (_event, paths: string[]) => {
   const results: Array<{ path: string; ok: boolean; error?: string }> = []
+  const pathsToTrash = new Set<string>()
+
   for (const p of paths) {
+    pathsToTrash.add(p)
+    const rawPairs = await findRawPairsForJpeg(p)
+    rawPairs.forEach(rawPath => pathsToTrash.add(rawPath))
+  }
+
+  for (const p of pathsToTrash) {
     try {
       await shell.trashItem(p)
       // Evict from both caches

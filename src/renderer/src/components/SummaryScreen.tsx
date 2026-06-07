@@ -3,11 +3,13 @@ import { motion } from 'framer-motion'
 import { useT } from '../i18n'
 import bmcLogo from '../assets/bmc-logo.png'
 import { toLocalSrc } from './SwipeCard'
+import { ISSUE_SHORT_LABEL } from '../ai/types'
+import type { AiFinding } from '../ai/types'
 
 interface Props {
   totalImages:    number
   toDeletePaths:  string[]
-  aiMarkedPaths?: string[]   // paths flagged by AI blink detection
+  aiFindings?:    AiFinding[]
   elapsedMs:      number
   onConfirmDelete: () => Promise<void>
   onBack:      () => void
@@ -30,13 +32,16 @@ function basename(filePath: string): string {
 export function SummaryScreen({
   totalImages,
   toDeletePaths,
-  aiMarkedPaths = [],
+  aiFindings = [],
   elapsedMs,
   onConfirmDelete,
   onBack,
   onStartOver,
 }: Props): JSX.Element {
-  const aiMarkedSet = useMemo(() => new Set(aiMarkedPaths), [aiMarkedPaths])
+  const aiFindingByPath = useMemo(
+    () => new Map(aiFindings.map(finding => [finding.path, finding])),
+    [aiFindings]
+  )
   const [isDeleting, setIsDeleting] = useState(false)
   const [isDone, setIsDone] = useState(false)
   const t = useT()
@@ -245,10 +250,10 @@ export function SummaryScreen({
                   style={{
                     borderRadius: 8,
                     overflow: 'hidden',
-                    border: aiMarkedSet.has(filePath)
+                    border: aiFindingByPath.has(filePath)
                       ? '1px solid rgba(59,130,246,0.4)'
                       : '1px solid rgba(255,69,58,0.3)',
-                    background: aiMarkedSet.has(filePath)
+                    background: aiFindingByPath.has(filePath)
                       ? 'rgba(59,130,246,0.06)'
                       : 'rgba(255,69,58,0.06)',
                     display: 'flex',
@@ -256,7 +261,13 @@ export function SummaryScreen({
                   }}
                 >
                   {/* Thumbnail */}
-                  <GridThumb src={toLocalSrc(filePath)} isAi={aiMarkedSet.has(filePath)} />
+                  <GridThumb
+                    src={toLocalSrc(filePath)}
+                    isAi={aiFindingByPath.has(filePath)}
+                    aiLabel={aiFindingByPath.get(filePath)
+                      ? ISSUE_SHORT_LABEL[aiFindingByPath.get(filePath)!.issues[0]?.type ?? 'weird_composition']
+                      : undefined}
+                  />
                   {/* Filename */}
                   <div
                     style={{
@@ -408,7 +419,15 @@ export function SummaryScreen({
 
 const GRID_THUMB_MAX_ATTEMPTS = 4  // 1 initial + 3 retries
 
-function GridThumb({ src, isAi = false }: { src: string; isAi?: boolean }): JSX.Element {
+function GridThumb({
+  src,
+  isAi = false,
+  aiLabel = 'AI',
+}: {
+  src: string
+  isAi?: boolean
+  aiLabel?: string
+}): JSX.Element {
   const [state,   setState]   = useState<'loading' | 'loaded' | 'error'>('loading')
   const [attempt, setAttempt] = useState(0)
 
@@ -492,7 +511,7 @@ function GridThumb({ src, isAi = false }: { src: string; isAi?: boolean }): JSX.
         borderRadius: 4, padding: '1px 6px',
         fontSize: 9, fontWeight: 700, color: '#fff', letterSpacing: '0.06em',
       }}>
-        {isAi ? 'AI' : '✕'}
+        {isAi ? aiLabel : '✕'}
       </div>
     </div>
   )

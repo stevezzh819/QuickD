@@ -22,7 +22,7 @@ As photographers, delivering unedited images often means hours of tedious cullin
 
 ## What's New in v1.1.0
 
-- **AI Blink Detection** *(Beta)* — automatically flags photos with closed or half-open eyes before you start culling
+- **AI Quality Scan** *(Beta)* — automatically flags likely rejects before you start culling: closed eyes, exposure failures, black/white frames, and obvious composition issues
 - **RAW file support** — natively handles CR2, CR3, NEF, NRW, ARW, RAF, DNG, RW2, ORF and 15+ more formats on macOS
 - **Zoom view** — press `Space` to enter full-resolution zoom; pan with `H`/`J`/`K`/`L`, adjust zoom level with `⇧J`/`⇧K`
 - **Session timer** — elapsed culling time shown in the summary screen
@@ -35,7 +35,7 @@ As photographers, delivering unedited images often means hours of tedious cullin
 ## Features
 
 - **Keyboard-first** — `J` to mark delete, `K` to keep, `H`/`L` to navigate, `U` to undo
-- **AI Blink Detection** *(Beta)* — scan your shoot for blinked shots before culling; choose Low / Medium / High sensitivity; model cached offline after first download (~30 MB)
+- **AI Quality Scan** *(Beta)* — scan your shoot for closed eyes, exposure problems, black/white frames, and obvious composition issues; choose Low / Medium / High sensitivity; face model cached offline after first download (~30 MB)
 - **RAW file support** — converts RAW files on macOS via `sips` (same engine as Preview.app); GPU-accelerated on Apple Silicon; no extra dependencies
 - **Zoom view** — full-resolution inspection without leaving the culling flow
 - **Non-destructive** — files are moved to Trash, never permanently deleted without confirmation
@@ -65,7 +65,7 @@ Go to the [Releases](https://github.com/stevezzh819/PhotoCullingSystem/releases)
 | x64 (most PCs) | `QuickD-Setup-1.1.0.exe` |
 | ARM64 | `QuickD-Setup-1.1.0-arm64.exe` |
 
-> **Windows note:** RAW file scanning in AI Blink Detection is unavailable on Windows (`sips` is macOS-only). JPEG culling works fully on both platforms.
+> **Windows note:** RAW file scanning in AI Quality Scan is unavailable on Windows (`sips` is macOS-only). JPEG culling works fully on both platforms.
 
 ---
 
@@ -94,18 +94,18 @@ Go to the [Releases](https://github.com/stevezzh819/PhotoCullingSystem/releases)
 
 ---
 
-## AI Blink Detection *(Beta)*
+## AI Quality Scan *(Beta)*
 
-QuickD uses [MediaPipe Face Landmarker](https://developers.google.com/mediapipe/solutions/vision/face_landmarker) to detect closed and half-open eyes across your entire shoot before you start culling.
+QuickD uses [MediaPipe Face Landmarker](https://developers.google.com/mediapipe/solutions/vision/face_landmarker) plus local image histogram analysis to flag likely technical rejects across your entire shoot before you start culling.
 
 1. Select a folder → the AI prompt appears automatically
 2. Choose a sensitivity level:
-   - **Low** — only clearly closed eyes; fewest false positives
-   - **Medium** — closed + most half-open eyes *(recommended)*
-   - **High** — even slightly drooping eyelids; may flag squinting
-3. Click **Scan Photos** — the model downloads once (~30 MB) and is cached for offline use
-4. Review flagged photos — click any thumbnail to un-flag it if it looks fine
-5. Confirmed blinked shots are hidden from your culling queue and marked for deletion automatically
+   - **Low** — only the clearest technical rejects; fewest false positives
+   - **Medium** — clear quality issues while staying conservative *(recommended)*
+   - **High** — stricter exposure and composition checks
+3. Click **Scan Photos** — the face model downloads once (~30 MB) and is cached for offline use
+4. Review flagged photos with reason chips such as **BLINK**, **OVER**, **UNDER**, **BLACK**, **WHITE**, or **COMP**
+5. Confirmed AI rejects are hidden from your culling queue and marked for deletion automatically
 
 > **Requires internet on first use.** Subsequent scans work fully offline.
 
@@ -143,7 +143,8 @@ QuickD converts RAW files on-the-fly using macOS `sips` — the same engine that
 - [Electron](https://www.electronjs.org/) — desktop shell
 - [React](https://react.dev/) + [Framer Motion](https://www.framer.com/motion/) — UI & animations
 - [electron-vite](https://electron-vite.org/) — build tooling
-- [MediaPipe Tasks Vision](https://developers.google.com/mediapipe) — on-device AI face/eye detection
+- [MediaPipe Tasks Vision](https://developers.google.com/mediapipe) — on-device AI face/eye and composition checks
+- Canvas luminance histograms — local exposure, black-frame, and white-frame detection
 - macOS `sips` — GPU-accelerated RAW → JPEG conversion
 
 ---
