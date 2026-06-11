@@ -30,6 +30,9 @@ interface Strings {
   // SummaryScreen
   reviewDeletions: string
   keptWillDelete: (kept: number, deleted: number) => string
+  timeSavedLabel: string
+  timeSpentLabel: string
+  timeSavedNote: string
   statKept: string
   statDeleting: string
   statTotal: string
@@ -94,6 +97,9 @@ const T: Record<Lang, Strings> = {
     reviewDelete: 'Review & Delete →',
     reviewDeletions: 'Review deletions',
     keptWillDelete: (k, d) => `${k} kept · ${d} will be moved to Trash`,
+    timeSavedLabel: 'Estimated time saved',
+    timeSpentLabel: 'Finished in',
+    timeSavedNote: 'Compared with a 3s/photo manual review estimate',
     statKept: 'Kept',
     statDeleting: 'Deleting',
     statTotal: 'Total',
@@ -154,6 +160,9 @@ const T: Record<Lang, Strings> = {
     reviewDelete: '确认删除 →',
     reviewDeletions: '确认删除',
     keptWillDelete: (k, d) => `${k} 张保留 · ${d} 张将移入废纸篓`,
+    timeSavedLabel: '预计节省时间',
+    timeSpentLabel: '实际用时',
+    timeSavedNote: '按每张 3 秒人工筛选估算',
     statKept: '保留',
     statDeleting: '删除',
     statTotal: '总计',

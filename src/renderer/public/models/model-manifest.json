@@ -1,0 +1,31 @@
+{
+  "modelVersion": "quickd-quality-v1-placeholder",
+  "runtime": "onnxruntime-web",
+  "modelPath": "quickd-quality-v1.onnx",
+  "inputSize": 384,
+  "categories": [
+    "low_light",
+    "missed_flash",
+    "closed_eyes",
+    "weird_composition",
+    "blurred",
+    "out_of_focus"
+  ],
+  "thresholds": {
+    "rejectProbability": 0.72,
+    "categories": {
+      "low_light": 0.74,
+      "missed_flash": 0.76,
+      "closed_eyes": 0.72,
+      "weird_composition": 0.78,
+      "blurred": 0.74,
+      "out_of_focus": 0.74
+    }
+  },
+  "metrics": {
+    "validationPrecision": 0,
+    "validationRecall": 0,
+    "falsePositiveRate": 0
+  },
+  "checksum": "placeholder"
+}

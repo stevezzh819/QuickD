@@ -1,10 +1,10 @@
-import type { AdaptiveCalibration, AiFeedbackRecord, AiFinding, AiIssue, AiIssueType, ScanSensitivity } from './types'
+import type { AdaptiveCalibration, AiFeedbackRecord, AiFinding, AiImageAnalysis, AiIssue, AiIssueType, HumanAiCategory, ScanSensitivity } from './types'
 
 const DB_NAME = 'quickd-ai-feedback'
 const DB_VERSION = 1
 const FEEDBACK_STORE = 'feedback'
 const CALIBRATION_STORE = 'calibration'
-const CALIBRATION_KEY = 'local-v1'
+const CALIBRATION_KEY = 'local-v2'
 const APP_VERSION = '1.1.0'
 const MIN_SAMPLES_PER_ISSUE = 6
 const OFFSET_STEP = 0.035
@@ -54,6 +54,27 @@ function emptyCalibration(): AdaptiveCalibration {
   }
 }
 
+export interface AiLearningDebugSnapshot {
+  feedback: AiFeedbackRecord[]
+  calibration: AdaptiveCalibration
+  databaseName: string
+  feedbackStore: string
+  calibrationStore: string
+  calibrationKey: string
+}
+
+export interface TrainingDatasetExport {
+  datasetVersion: string
+  exportedAt: number
+  records: AiFeedbackRecord[]
+  summary: {
+    total: number
+    pass: number
+    fail: number
+    categories: Record<string, number>
+  }
+}
+
 function clamp(n: number, min: number, max: number): number {
   return Math.max(min, Math.min(max, n))
 }
@@ -90,6 +111,110 @@ export async function loadAdaptiveCalibration(): Promise<AdaptiveCalibration> {
     })
   } catch {
     return emptyCalibration()
+  }
+}
+
+function readAllFeedback(db: IDBDatabase): Promise<AiFeedbackRecord[]> {
+  return new Promise(resolve => {
+    const req = db.transaction(FEEDBACK_STORE, 'readonly').objectStore(FEEDBACK_STORE).getAll()
+    req.onsuccess = () => resolve((req.result as AiFeedbackRecord[]) ?? [])
+    req.onerror = () => resolve([])
+  })
+}
+
+export async function loadAiLearningDebugSnapshot(): Promise<AiLearningDebugSnapshot> {
+  if (!canUseIndexedDb()) {
+    return {
+      feedback: [],
+      calibration: emptyCalibration(),
+      databaseName: DB_NAME,
+      feedbackStore: FEEDBACK_STORE,
+      calibrationStore: CALIBRATION_STORE,
+      calibrationKey: CALIBRATION_KEY,
+    }
+  }
+
+  try {
+    const db = await openDb()
+    const [feedback, calibration] = await Promise.all([
+      readAllFeedback(db),
+      loadAdaptiveCalibration(),
+    ])
+    return {
+      feedback,
+      calibration,
+      databaseName: DB_NAME,
+      feedbackStore: FEEDBACK_STORE,
+      calibrationStore: CALIBRATION_STORE,
+      calibrationKey: CALIBRATION_KEY,
+    }
+  } catch {
+    return {
+      feedback: [],
+      calibration: emptyCalibration(),
+      databaseName: DB_NAME,
+      feedbackStore: FEEDBACK_STORE,
+      calibrationStore: CALIBRATION_STORE,
+      calibrationKey: CALIBRATION_KEY,
+    }
+  }
+}
+
+export async function exportTrainingDataset(datasetVersion = `quickd-dataset-${Date.now()}`): Promise<TrainingDatasetExport> {
+  const snapshot = await loadAiLearningDebugSnapshot()
+  const categories: Record<string, number> = {}
+  let pass = 0
+  let fail = 0
+
+  for (const record of snapshot.feedback) {
+    if (record.humanVerdict === 'pass' || record.userAction === 'manual_keep' || record.userAction === 'cleared') pass++
+    if (record.humanVerdict === 'fail' || record.userAction === 'manual_delete' || record.userAction === 'confirmed_delete') fail++
+    const category = record.humanCategory ?? 'unlabeled'
+    categories[category] = (categories[category] ?? 0) + 1
+  }
+
+  return {
+    datasetVersion,
+    exportedAt: Date.now(),
+    records: snapshot.feedback,
+    summary: {
+      total: snapshot.feedback.length,
+      pass,
+      fail,
+      categories,
+    },
+  }
+}
+
+export async function clearAiLearningFeedback(): Promise<void> {
+  if (!canUseIndexedDb()) return
+
+  try {
+    const db = await openDb()
+    await new Promise<void>((resolve, reject) => {
+      const tx = db.transaction(FEEDBACK_STORE, 'readwrite')
+      tx.objectStore(FEEDBACK_STORE).clear()
+      tx.oncomplete = () => resolve()
+      tx.onerror = () => reject(tx.error)
+    })
+  } catch (e) {
+    console.warn('[AI feedback] Failed to clear feedback:', e)
+  }
+}
+
+export async function resetAiLearningCalibration(): Promise<void> {
+  if (!canUseIndexedDb()) return
+
+  try {
+    const db = await openDb()
+    await new Promise<void>((resolve, reject) => {
+      const tx = db.transaction(CALIBRATION_STORE, 'readwrite')
+      tx.objectStore(CALIBRATION_STORE).put(emptyCalibration(), CALIBRATION_KEY)
+      tx.oncomplete = () => resolve()
+      tx.onerror = () => reject(tx.error)
+    })
+  } catch (e) {
+    console.warn('[AI feedback] Failed to reset calibration:', e)
   }
 }
 
@@ -143,10 +268,10 @@ async function updateCalibration(records: AiFeedbackRecord[]): Promise<void> {
 
       const current = calibration.thresholdOffsets[type] ?? 0
       if (record.userAction === 'cleared') {
-        calibration.thresholdOffsets[type] = clamp(current + OFFSET_STEP, -OFFSET_LIMIT, OFFSET_LIMIT)
+        calibration.thresholdOffsets[type] = clamp(current - OFFSET_STEP, -OFFSET_LIMIT, OFFSET_LIMIT)
         changed = true
       } else if (record.userAction === 'confirmed_delete') {
-        calibration.thresholdOffsets[type] = clamp(current - OFFSET_STEP / 2, -OFFSET_LIMIT, OFFSET_LIMIT)
+        calibration.thresholdOffsets[type] = clamp(current + OFFSET_STEP / 2, -OFFSET_LIMIT, OFFSET_LIMIT)
         changed = true
       }
     }
@@ -175,6 +300,8 @@ export async function recordAiReviewFeedback(args: {
       scores: flattenFindingScores(finding),
       aiAction: 'flagged',
       userAction: confirmed.has(finding.path) ? 'confirmed_delete' : 'cleared',
+      humanVerdict: confirmed.has(finding.path) ? 'fail' : 'pass',
+      labelSource: 'ai_review',
       sensitivity: args.sensitivity,
       timestamp,
       appVersion: APP_VERSION,
@@ -203,6 +330,8 @@ export async function recordCullingFeedback(args: {
       scores: {},
       aiAction: aiPaths.has(decision.path) ? 'flagged' : 'none',
       userAction: decision.type === 'delete' ? 'manual_delete' : 'manual_keep',
+      humanVerdict: decision.type === 'delete' ? 'fail' : 'pass',
+      labelSource: 'culling',
       sensitivity: args.sensitivity,
       timestamp,
       appVersion: APP_VERSION,
@@ -213,3 +342,43 @@ export async function recordCullingFeedback(args: {
   await appendFeedback(records)
 }
 
+export async function recordDebugLabelFeedback(args: {
+  analyses: AiImageAnalysis[]
+  labels: Record<string, { verdict: 'pass' | 'fail'; category: HumanAiCategory }>
+  sensitivity: ScanSensitivity
+  detectorVersion: string
+}): Promise<void> {
+  const timestamp = Date.now()
+  const records: AiFeedbackRecord[] = []
+
+  for (const analysis of args.analyses) {
+    const label = args.labels[analysis.path]
+    if (!label) continue
+
+    const flagged = analysis.issues.length > 0
+    records.push({
+      pathHash: await sha256(analysis.path),
+      issueTypes: analysis.issues.map(issue => issue.type),
+      humanCategory: label.category,
+      humanVerdict: label.verdict,
+      modelPredictions: analysis.modelPrediction?.categories,
+      rejectProbability: analysis.modelPrediction?.rejectProbability,
+      modelVersion: analysis.modelPrediction?.modelVersion,
+      trainingDatasetVersion: 'local-debug-lab',
+      labelSource: 'debug_lab',
+      sourcePath: analysis.path,
+      scores: analysis.scores,
+      aiAction: flagged ? 'flagged' : 'none',
+      userAction: flagged
+        ? label.verdict === 'fail' ? 'confirmed_delete' : 'cleared'
+        : label.verdict === 'fail' ? 'manual_delete' : 'manual_keep',
+      sensitivity: args.sensitivity,
+      timestamp,
+      appVersion: APP_VERSION,
+      detectorVersion: args.detectorVersion,
+    })
+  }
+
+  await appendFeedback(records)
+  await updateCalibration(records)
+}

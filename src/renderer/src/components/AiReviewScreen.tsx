@@ -1,6 +1,7 @@
 import { useState, useCallback, useEffect } from 'react'
 import { motion, AnimatePresence } from 'framer-motion'
 import { toLocalSrc } from './SwipeCard'
+import { toLocalThumbSrc } from '../utils'
 import { ISSUE_LABEL, ISSUE_SHORT_LABEL } from '../ai/types'
 import type { AiFinding, AiIssueType, AiScanResult } from '../ai/types'
 
@@ -69,7 +70,7 @@ export function AiReviewScreen({ result, totalImages, onConfirm, onRescan }: Pro
       <div className="titlebar-spacer" />
 
       <div style={{
-        flex: 1, display: 'flex', flexDirection: 'column',
+        flex: 1, minHeight: 0, display: 'flex', flexDirection: 'column',
         padding: '24px 48px 32px', overflow: 'hidden', gap: 22,
       }}>
 
@@ -144,7 +145,7 @@ export function AiReviewScreen({ result, totalImages, onConfirm, onRescan }: Pro
             initial={{ opacity: 0 }} animate={{ opacity: 1 }}
             transition={{ delay: 0.12 }}
             style={{
-              flex: 1, borderRadius: 14, overflow: 'hidden',
+              flex: '1 1 auto', minHeight: 220, borderRadius: 14, overflow: 'hidden',
               border: '1px solid rgba(59,130,246,0.18)',
               background: 'rgba(59,130,246,0.03)',
               display: 'flex', flexDirection: 'column',
@@ -162,9 +163,10 @@ export function AiReviewScreen({ result, totalImages, onConfirm, onRescan }: Pro
 
             {/* Scrollable grid */}
             <div style={{
-              overflowY: 'auto', flex: 1, padding: 12,
+              overflowY: 'auto', flex: '1 1 auto', minHeight: 0, padding: 12,
               display: 'grid',
               gridTemplateColumns: 'repeat(auto-fill, minmax(130px, 1fr))',
+              gridAutoRows: 'max-content',
               gap: 10, alignContent: 'start',
             }}>
               {result.findings.map((finding, i) => {
@@ -176,7 +178,7 @@ export function AiReviewScreen({ result, totalImages, onConfirm, onRescan }: Pro
                     key={filePath}
                     initial={{ opacity: 0, scale: 0.92 }}
                     animate={{ opacity: 1, scale: 1 }}
-                    transition={{ delay: 0.08 + i * 0.012, duration: 0.18 }}
+                    transition={{ delay: Math.min(0.18, 0.04 + i * 0.0015), duration: 0.14 }}
                     onClick={() => toggle(filePath)}
                     style={{
                       borderRadius: 8, overflow: 'hidden', cursor: 'pointer',
@@ -187,18 +189,20 @@ export function AiReviewScreen({ result, totalImages, onConfirm, onRescan }: Pro
                         ? 'rgba(48,209,88,0.06)'
                         : 'rgba(59,130,246,0.08)',
                       display: 'flex', flexDirection: 'column',
+                      minHeight: 132,
                       transition: 'border-color 0.15s, background 0.15s',
                     }}
                   >
                     {/* Thumbnail */}
                     <div style={{
-                      position: 'relative', width: '100%', paddingBottom: '70%', flexShrink: 0,
+                      position: 'relative', width: '100%', aspectRatio: '10 / 7', minHeight: 92, flexShrink: 0,
                       background: 'rgba(0,0,0,0.3)',
                     }}>
                       <img
-                        src={toLocalSrc(filePath)}
+                        src={toLocalThumbSrc(filePath)}
                         draggable={false}
                         decoding="async"
+                        loading="lazy"
                         style={{
                           position: 'absolute', inset: 0,
                           width: '100%', height: '100%', objectFit: 'cover',

@@ -6,6 +6,7 @@ import { SummaryScreen }     from './components/SummaryScreen'
 import { AiPromptModal }     from './components/AiPromptModal'
 import { AiScanningScreen }  from './components/AiScanningScreen'
 import { AiReviewScreen }    from './components/AiReviewScreen'
+import { AiDebugScreen }     from './components/AiDebugScreen'
 import { SdCardImportModal } from './components/SdCardImportModal'
 import { LangProvider }      from './i18n'
 import { useAiQualityScan }  from './ai/useAiQualityScan'
@@ -38,6 +39,7 @@ export default function App(): JSX.Element {
 
   const cullingStartRef = useRef<number>(0)
   const sdCardCheckInFlightRef = useRef(false)
+  const screenBeforeDebugRef = useRef<AppScreen>('welcome')
 
   const {
     status: aiStatus, progress, scannedCount, currentFile,
@@ -193,6 +195,7 @@ export default function App(): JSX.Element {
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent): void => {
       if (e.key !== 'Escape') return
+      if (screen === 'ai-debug')    { setScreen(screenBeforeDebugRef.current); return }
       if (screen === 'ai-prompt')   { handleReset(); return }
       if (screen === 'ai-review')   { setScreen('ai-prompt'); return }
       if (screen === 'culling')     { handleReset(); return }
@@ -202,8 +205,24 @@ export default function App(): JSX.Element {
     return () => window.removeEventListener('keydown', onKeyDown)
   }, [screen, toDeletePaths]) // eslint-disable-line react-hooks/exhaustive-deps
 
+  useEffect(() => {
+    if (!import.meta.env.DEV) return
+    const onKeyDown = (e: KeyboardEvent): void => {
+      if (!(e.metaKey && e.shiftKey && e.key.toLowerCase() === 'd')) return
+      e.preventDefault()
+      e.stopPropagation()
+      setScreen(current => {
+        if (current === 'ai-debug') return screenBeforeDebugRef.current
+        screenBeforeDebugRef.current = current
+        return 'ai-debug'
+      })
+    }
+    window.addEventListener('keydown', onKeyDown, { capture: true })
+    return () => window.removeEventListener('keydown', onKeyDown, { capture: true })
+  }, [])
+
   // Screens that show the copyright label
-  const showCredit = screen !== 'culling' && screen !== 'ai-scanning'
+  const showCredit = screen !== 'culling' && screen !== 'ai-scanning' && screen !== 'ai-debug'
 
   return (
     <LangProvider>
@@ -249,6 +268,12 @@ export default function App(): JSX.Element {
           {screen === 'welcome' && (
             <motion.div key="welcome" style={{ width: '100%', height: '100%' }} {...screenTransition}>
               <FolderSelector onFolderSelected={handleFolderSelected} />
+            </motion.div>
+          )}
+
+          {import.meta.env.DEV && screen === 'ai-debug' && (
+            <motion.div key="ai-debug" style={{ width: '100%', height: '100%' }} {...screenTransition}>
+              <AiDebugScreen onClose={() => setScreen(screenBeforeDebugRef.current)} />
             </motion.div>
           )}
 

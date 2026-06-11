@@ -1,5 +1,6 @@
+import { useEffect, useState } from 'react'
 import { motion } from 'framer-motion'
-import { toLocalSrc } from './SwipeCard'
+import { RAW_EXTS, toLocalThumbSrc } from '../utils'
 import type { ScanStatus } from '../ai/types'
 
 interface Props {
@@ -25,6 +26,15 @@ export function AiScanningScreen({
   status, currentFile, scannedCount, total, progress, onCancel,
 }: Props): JSX.Element {
   const isScanning = status === 'scanning'
+  const currentExt = currentFile?.split('.').pop()?.toLowerCase() ?? ''
+  const canLoadCheapPreview = Boolean(currentFile && !RAW_EXTS.has(currentExt))
+  const previewSrc = currentFile && canLoadCheapPreview ? toLocalThumbSrc(currentFile) : null
+  const [loadedSrc, setLoadedSrc] = useState<string | null>(null)
+  const [loadingSrc, setLoadingSrc] = useState<string | null>(null)
+
+  useEffect(() => {
+    setLoadingSrc(previewSrc)
+  }, [previewSrc])
 
   return (
     <div
@@ -53,16 +63,45 @@ export function AiScanningScreen({
           boxShadow: '0 24px 70px rgba(0,0,0,0.55)',
           position: 'relative', flexShrink: 0,
         }}>
-          {currentFile ? (
-            <motion.img
-              key={currentFile}
-              initial={{ opacity: 0 }}
-              animate={{ opacity: 1 }}
-              transition={{ duration: 0.12 }}
-              src={toLocalSrc(currentFile)}
-              style={{ width: '100%', height: '100%', objectFit: 'cover', display: 'block' }}
+          {loadedSrc && (
+            <img
+              src={loadedSrc}
+              draggable={false}
+              style={{
+                position: 'absolute',
+                inset: 0,
+                width: '100%',
+                height: '100%',
+                objectFit: 'cover',
+                display: 'block',
+              }}
             />
-          ) : (
+          )}
+
+          {loadingSrc && (
+            <img
+              key={loadingSrc}
+              src={loadingSrc}
+              draggable={false}
+              decoding="async"
+              onLoad={event => {
+                setLoadedSrc(event.currentTarget.currentSrc || loadingSrc)
+                setLoadingSrc(null)
+              }}
+              onError={() => setLoadingSrc(null)}
+              style={{
+                position: 'absolute',
+                inset: 0,
+                width: '100%',
+                height: '100%',
+                objectFit: 'cover',
+                opacity: 0,
+                pointerEvents: 'none',
+              }}
+            />
+          )}
+
+          {!loadedSrc && (
             <div style={{
               width: '100%', height: '100%',
               display: 'flex', alignItems: 'center', justifyContent: 'center',
@@ -77,6 +116,17 @@ export function AiScanningScreen({
                   borderRadius: '50%',
                 }}
               />
+              {currentFile && RAW_EXTS.has(currentExt) && (
+                <span style={{
+                  position: 'absolute',
+                  bottom: 36,
+                  fontSize: 10,
+                  color: 'rgba(255,255,255,0.28)',
+                  letterSpacing: '0.04em',
+                }}>
+                  RAW preview skipped during scan
+                </span>
+              )}
             </div>
           )}
 

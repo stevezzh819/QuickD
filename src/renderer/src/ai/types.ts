@@ -30,6 +30,56 @@ export interface AiIssue {
   metrics?: Record<string, number | string | boolean>
 }
 
+export type HumanAiCategory =
+  | 'pass'
+  | 'low_light'
+  | AiIssueType
+  | 'other'
+
+export type LabelSource = 'debug_lab' | 'ai_review' | 'culling'
+
+export interface AiModelManifest {
+  modelVersion: string
+  runtime: 'onnxruntime-web'
+  modelPath: string
+  inputSize: number
+  categories: Exclude<HumanAiCategory, 'pass' | 'other'>[]
+  thresholds: {
+    rejectProbability: number
+    categories?: Partial<Record<Exclude<HumanAiCategory, 'pass' | 'other'>, number>>
+  }
+  metrics: {
+    validationPrecision: number
+    validationRecall: number
+    falsePositiveRate: number
+  }
+  checksum: string
+}
+
+export interface AiModelPrediction {
+  modelVersion: string
+  rejectProbability: number
+  categories: Partial<Record<Exclude<HumanAiCategory, 'pass' | 'other'>, number>>
+}
+
+export type AiScoreModuleId =
+  | 'classical_cv'
+  | 'face_quality'
+  | 'onnx_quality'
+  | 'aesthetic'
+  | 'iqa'
+
+export interface AiScoreModuleOutput {
+  id: AiScoreModuleId
+  label: string
+  version: string
+  available: boolean
+  confidence: number
+  scores: Record<string, number | string | boolean>
+  issues: AiIssueType[]
+  message?: string
+}
+
 export interface AiFinding {
   path: string
   issues: AiIssue[]
@@ -38,13 +88,21 @@ export interface AiFinding {
   sensitivity?: ScanSensitivity
 }
 
+export interface AiImageAnalysis extends AiFinding {
+  scores: Record<string, number | string | boolean>
+  moduleScores?: AiScoreModuleOutput[]
+  modelPrediction?: AiModelPrediction
+}
+
 export interface AiScanResult {
   findings: AiFinding[]
+  analyses: AiImageAnalysis[]
   noFaceCount: number
   total: number
   cancelled: boolean
   sensitivity: ScanSensitivity
   detectorVersion: string
+  modelVersion?: string
 }
 
 export interface DecodedImageData {
@@ -111,6 +169,14 @@ export interface AdaptiveCalibration {
 export interface AiFeedbackRecord {
   pathHash: string
   issueTypes: AiIssueType[]
+  humanCategory?: HumanAiCategory
+  humanVerdict?: 'pass' | 'fail'
+  modelPredictions?: Partial<Record<Exclude<HumanAiCategory, 'pass' | 'other'>, number>>
+  rejectProbability?: number
+  modelVersion?: string
+  trainingDatasetVersion?: string
+  labelSource?: LabelSource
+  sourcePath?: string
   scores: Record<string, number | string | boolean>
   aiAction: 'flagged' | 'none'
   userAction: 'confirmed_delete' | 'cleared' | 'manual_delete' | 'manual_keep'

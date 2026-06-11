@@ -7,6 +7,19 @@ import { access, copyFile, mkdir, readFile, unlink } from 'fs/promises'
 import { execFile } from 'child_process'
 import { promisify } from 'util'
 import { is } from '@electron-toolkit/utils'
+import { listCullableImagePaths } from './imageList'
+import {
+  exportAiDataset,
+  getAiDatasetStats,
+  openAiDatasetProject,
+  saveAiDatasetPredictions,
+  undoAiDatasetLabel,
+  updateAiDatasetLabel,
+  type AiDatasetExportOptions,
+  type AiDatasetLabelPatch,
+  type AiDatasetPrediction,
+} from './aiDataset'
+import { scoreIqaImage, shutdownIqaWorker } from './iqaWorker'
 
 const execFileAsync = promisify(execFile)
 const isMac = process.platform === 'darwin'
@@ -90,7 +103,7 @@ function createWindow(): BrowserWindow {
 const MIME: Record<string, string> = {
   jpg: 'image/jpeg', jpeg: 'image/jpeg',
   png: 'image/png', gif: 'image/gif',
-  webp: 'image/webp', tif: 'image/tiff', tiff: 'image/tiff',
+  heic: 'image/heic', webp: 'image/webp', tif: 'image/tiff', tiff: 'image/tiff',
 }
 
 // ── JPEG memory cache ─────────────────────────────────────────────────────────
@@ -102,6 +115,7 @@ const MIME: Record<string, string> = {
 const JPEG_CACHE = new Map<string, Buffer>()
 const JPEG_CACHE_MAX = 20
 const JPEG_IN_FLIGHT = new Map<string, Promise<Buffer>>()
+const THUMB_MAX_EDGE = 420
 
 function bufferToArrayBuffer(buffer: Buffer): ArrayBuffer {
   return buffer.buffer.slice(buffer.byteOffset, buffer.byteOffset + buffer.byteLength) as ArrayBuffer
@@ -391,15 +405,15 @@ function releaseSlot(): void {
 // In-flight conversion promises — multiple requests for the same file share one conversion
 const rawInFlight = new Map<string, Promise<Buffer>>()
 
-async function convertRawWithSips(filePath: string): Promise<Buffer> {
+async function convertRawWithSips(filePath: string, maxEdge = 2560): Promise<Buffer> {
   const tmpPath = join(tmpdir(), `quickd-${Date.now()}-${Math.random().toString(36).slice(2)}.jpg`)
   try {
-    // -Z 2560: resize longest edge to 2560px during decode (shrink-on-load = much faster)
+    // -Z: resize longest edge during decode (shrink-on-load = much faster)
     // -s formatOptions 88: JPEG quality 88
     await execFileAsync('/usr/bin/sips', [
       '-s', 'format', 'jpeg',
       '-s', 'formatOptions', '88',
-      '-Z', '2560',
+      '-Z', String(maxEdge),
       filePath,
       '--out', tmpPath,
     ])
@@ -409,13 +423,15 @@ async function convertRawWithSips(filePath: string): Promise<Buffer> {
   }
 }
 
-async function getOrConvertRaw(filePath: string): Promise<Buffer> {
+async function getOrConvertRaw(filePath: string, maxEdge = 2560): Promise<Buffer> {
+  const cacheKey = maxEdge === 2560 ? filePath : `${filePath}:${maxEdge}`
+
   // 1. Completed cache hit
-  const cached = RAW_CACHE.get(filePath)
+  const cached = RAW_CACHE.get(cacheKey)
   if (cached) return cached
 
   // 2. Conversion already in-flight — share the promise
-  const pending = rawInFlight.get(filePath)
+  const pending = rawInFlight.get(cacheKey)
   if (pending) return pending
 
   // 3. Start a new conversion
@@ -423,18 +439,18 @@ async function getOrConvertRaw(filePath: string): Promise<Buffer> {
     await acquireSlot()
     try {
       // Re-check cache after acquiring slot (another request may have finished)
-      const cached2 = RAW_CACHE.get(filePath)
+      const cached2 = RAW_CACHE.get(cacheKey)
       if (cached2) return cached2
-      const buffer = await convertRawWithSips(filePath)
-      rawCacheSet(filePath, buffer)
+      const buffer = await convertRawWithSips(filePath, maxEdge)
+      rawCacheSet(cacheKey, buffer)
       return buffer
     } finally {
       releaseSlot()
-      rawInFlight.delete(filePath)
+      rawInFlight.delete(cacheKey)
     }
   })()
 
-  rawInFlight.set(filePath, promise)
+  rawInFlight.set(cacheKey, promise)
   return promise
 }
 
@@ -444,6 +460,7 @@ app.whenReady().then(() => {
   protocol.handle('local-file', async (request) => {
     const url = new URL(request.url)
     const filePath = url.searchParams.get('p') ?? ''
+    const thumbnail = url.searchParams.get('thumb') === '1'
     const ext = filePath.split('.').pop()?.toLowerCase() ?? ''
 
     // RAW file — convert with sips (macOS only)
@@ -452,7 +469,7 @@ app.whenReady().then(() => {
         return new Response('RAW conversion requires macOS (sips not available on this platform)', { status: 415 })
       }
       try {
-        const buffer = await getOrConvertRaw(filePath)
+        const buffer = await getOrConvertRaw(filePath, thumbnail ? THUMB_MAX_EDGE : 2560)
         return new Response(bufferToArrayBuffer(buffer), {
           status: 200,
           headers: { 'Content-Type': 'image/jpeg', 'Cache-Control': 'no-store' },
@@ -470,7 +487,10 @@ app.whenReady().then(() => {
       const data = await getJpegBuffer(filePath)
       return new Response(bufferToArrayBuffer(data), {
         status: 200,
-        headers: { 'Content-Type': mimeType, 'Cache-Control': 'max-age=31536000, immutable' },
+        headers: {
+          'Content-Type': mimeType,
+          'Cache-Control': 'max-age=31536000, immutable',
+        },
       })
     } catch (e) {
       console.error('[local-file] cannot read:', filePath, e)
@@ -493,6 +513,7 @@ app.whenReady().then(() => {
 app.on('window-all-closed', () => { app.quit() })
 
 app.on('before-quit', () => {
+  shutdownIqaWorker()
   if (volumeWatchTimer) {
     clearTimeout(volumeWatchTimer)
     volumeWatchTimer = null
@@ -607,21 +628,12 @@ ipcMain.handle(
   }
 )
 
-// Derive the supported-extension regex from RAW_EXTENSIONS so there is only
-// one authoritative list in this file. JPEG/PNG added explicitly.
-const SUPPORTED_EXT_RE = new RegExp(
-  `\\.(jpg|jpeg|png|${[...RAW_EXTENSIONS].join('|')})$`, 'i'
-)
-
 ipcMain.handle('fs:get-images', async (_event, folderPath: string) => {
   try {
     // Use async readdir — readdirSync blocks the main-process event loop,
     // which can freeze the UI on large folders or slow network drives.
     const entries = await readdir(folderPath)
-    const paths = entries
-      .filter((name) => SUPPORTED_EXT_RE.test(name))
-      .sort((a, b) => a.localeCompare(b, undefined, { numeric: true, sensitivity: 'base' }))
-      .map((name) => join(folderPath, name))
+    const paths = listCullableImagePaths(entries, folderPath)
 
     // Background-warm the first 12 JPEG images while the user sees the
     // transition animation — by the time they reach image 0 everything
@@ -662,4 +674,45 @@ ipcMain.handle('fs:delete-files', async (_event, paths: string[]) => {
     }
   }
   return results
+})
+
+ipcMain.handle('aiDataset:openProject', async (_event, folderPath: string) => {
+  return openAiDatasetProject(folderPath)
+})
+
+ipcMain.handle('aiDataset:updateLabel', async (
+  _event,
+  folderPath: string,
+  imageId: string,
+  patch: AiDatasetLabelPatch
+) => {
+  return updateAiDatasetLabel(folderPath, imageId, patch)
+})
+
+ipcMain.handle('aiDataset:undo', async (_event, folderPath: string) => {
+  return undoAiDatasetLabel(folderPath)
+})
+
+ipcMain.handle('aiDataset:savePredictions', async (
+  _event,
+  folderPath: string,
+  predictions: AiDatasetPrediction[]
+) => {
+  return saveAiDatasetPredictions(folderPath, predictions)
+})
+
+ipcMain.handle('aiDataset:export', async (
+  _event,
+  folderPath: string,
+  options?: AiDatasetExportOptions
+) => {
+  return exportAiDataset(folderPath, options)
+})
+
+ipcMain.handle('aiDataset:getStats', async (_event, folderPath: string) => {
+  return getAiDatasetStats(folderPath)
+})
+
+ipcMain.handle('iqa:score-image', async (_event, filePath: string) => {
+  return scoreIqaImage(filePath)
 })

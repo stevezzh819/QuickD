@@ -2,7 +2,7 @@ import { useState, useCallback, useMemo } from 'react'
 import { motion } from 'framer-motion'
 import { useT } from '../i18n'
 import bmcLogo from '../assets/bmc-logo.png'
-import { toLocalSrc } from './SwipeCard'
+import { toLocalThumbSrc } from '../utils'
 import { ISSUE_SHORT_LABEL } from '../ai/types'
 import type { AiFinding } from '../ai/types'
 
@@ -23,6 +23,11 @@ function formatElapsed(ms: number): string {
   const rem = s % 60
   if (m < 60) return `${m}m ${rem}s`
   return `${Math.floor(m / 60)}h ${m % 60}m`
+}
+
+function estimatedSavedMs(totalImages: number, elapsedMs: number): number {
+  const manualBaselineMs = totalImages * 3000
+  return Math.max(0, manualBaselineMs - elapsedMs)
 }
 
 function basename(filePath: string): string {
@@ -47,6 +52,7 @@ export function SummaryScreen({
   const t = useT()
 
   const keptCount = totalImages - toDeletePaths.length
+  const savedMs = estimatedSavedMs(totalImages, elapsedMs)
 
   const handleConfirm = async (): Promise<void> => {
     setIsDeleting(true)
@@ -160,30 +166,99 @@ export function SummaryScreen({
             >
               {t.reviewDeletions}
             </div>
-            {elapsedMs > 0 && (
-              <div
-                style={{
-                  fontSize: 12,
-                  fontWeight: 500,
-                  color: 'rgba(255,255,255,0.25)',
-                  letterSpacing: '0.03em',
-                  display: 'flex',
-                  alignItems: 'center',
-                  gap: 5,
-                }}
-              >
-                <svg width="11" height="11" viewBox="0 0 12 12" fill="none">
-                  <circle cx="6" cy="6" r="5" stroke="rgba(255,255,255,0.3)" strokeWidth="1.2"/>
-                  <path d="M6 3.5V6L7.5 7.5" stroke="rgba(255,255,255,0.3)" strokeWidth="1.2" strokeLinecap="round"/>
-                </svg>
-                {formatElapsed(elapsedMs)}
-              </div>
-            )}
           </div>
           <div style={{ fontSize: 14, color: 'rgba(255,255,255,0.4)', marginTop: 6 }}>
             {t.keptWillDelete(keptCount, toDeletePaths.length)}
           </div>
         </motion.div>
+
+        {elapsedMs > 0 && (
+          <motion.div
+            initial={{ opacity: 0, y: 12 }}
+            animate={{ opacity: 1, y: 0 }}
+            transition={{ delay: 0.045, duration: 0.38, ease: [0.22, 1, 0.36, 1] }}
+            style={{
+              display: 'grid',
+              gridTemplateColumns: 'minmax(220px, 1.2fr) minmax(160px, 0.8fr)',
+              gap: 12,
+            }}
+          >
+            <div
+              style={{
+                borderRadius: 16,
+                border: '1px solid rgba(34,197,94,0.34)',
+                background:
+                  'linear-gradient(135deg, rgba(34,197,94,0.16), rgba(15,23,42,0.72))',
+                boxShadow:
+                  '0 18px 50px rgba(0,0,0,0.28), 0 0 32px rgba(34,197,94,0.08), inset 0 1px 0 rgba(255,255,255,0.08)',
+                padding: '16px 18px',
+              }}
+            >
+              <div style={{
+                display: 'flex',
+                alignItems: 'center',
+                gap: 8,
+                fontSize: 11,
+                color: 'rgba(187,247,208,0.72)',
+                fontWeight: 700,
+                letterSpacing: '0.08em',
+                textTransform: 'uppercase',
+              }}>
+                <svg width="14" height="14" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+                  <circle cx="8" cy="8" r="6.2" stroke="#22c55e" strokeWidth="1.6"/>
+                  <path d="M8 4.6V8L10.4 10.1" stroke="#22c55e" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round"/>
+                </svg>
+                {t.timeSavedLabel}
+              </div>
+              <div style={{
+                marginTop: 6,
+                fontSize: 38,
+                fontWeight: 800,
+                letterSpacing: '-1px',
+                lineHeight: 1,
+                color: '#bbf7d0',
+                textShadow: '0 0 18px rgba(34,197,94,0.2)',
+                fontVariantNumeric: 'tabular-nums',
+              }}>
+                ~{formatElapsed(savedMs)}
+              </div>
+              <div style={{ marginTop: 7, fontSize: 12, color: 'rgba(255,255,255,0.42)' }}>
+                {t.timeSavedNote}
+              </div>
+            </div>
+
+            <div
+              style={{
+                borderRadius: 16,
+                border: '1px solid rgba(255,255,255,0.08)',
+                background: 'rgba(15,23,42,0.52)',
+                padding: '16px 18px',
+                display: 'flex',
+                flexDirection: 'column',
+                justifyContent: 'center',
+              }}
+            >
+              <div style={{
+                fontSize: 11,
+                color: 'rgba(255,255,255,0.42)',
+                fontWeight: 700,
+                letterSpacing: '0.08em',
+                textTransform: 'uppercase',
+              }}>
+                {t.timeSpentLabel}
+              </div>
+              <div style={{
+                marginTop: 7,
+                fontSize: 30,
+                fontWeight: 750,
+                color: '#f8fafc',
+                fontVariantNumeric: 'tabular-nums',
+              }}>
+                {formatElapsed(elapsedMs)}
+              </div>
+            </div>
+          </motion.div>
+        )}
 
         {/* Stats row */}
         <motion.div
@@ -234,9 +309,11 @@ export function SummaryScreen({
               style={{
                 overflowY: 'auto',
                 flex: 1,
+                minHeight: 0,
                 padding: 12,
                 display: 'grid',
                 gridTemplateColumns: 'repeat(auto-fill, minmax(130px, 1fr))',
+                gridAutoRows: 'max-content',
                 gap: 10,
                 alignContent: 'start',
               }}
@@ -246,7 +323,7 @@ export function SummaryScreen({
                   key={filePath}
                   initial={{ opacity: 0, scale: 0.92 }}
                   animate={{ opacity: 1, scale: 1 }}
-                  transition={{ delay: 0.1 + i * 0.02, duration: 0.2 }}
+                  transition={{ delay: Math.min(0.2, 0.05 + i * 0.0015), duration: 0.14 }}
                   style={{
                     borderRadius: 8,
                     overflow: 'hidden',
@@ -258,11 +335,12 @@ export function SummaryScreen({
                       : 'rgba(255,69,58,0.06)',
                     display: 'flex',
                     flexDirection: 'column',
+                    minHeight: 132,
                   }}
                 >
                   {/* Thumbnail */}
                   <GridThumb
-                    src={toLocalSrc(filePath)}
+                    src={toLocalThumbSrc(filePath)}
                     isAi={aiFindingByPath.has(filePath)}
                     aiLabel={aiFindingByPath.get(filePath)
                       ? ISSUE_SHORT_LABEL[aiFindingByPath.get(filePath)!.issues[0]?.type ?? 'weird_composition']
@@ -446,7 +524,14 @@ function GridThumb({
   }, [attempt])
 
   return (
-    <div style={{ position: 'relative', width: '100%', paddingBottom: '70%', flexShrink: 0, background: 'rgba(0,0,0,0.3)' }}>
+    <div style={{
+      position: 'relative',
+      width: '100%',
+      aspectRatio: '10 / 7',
+      minHeight: 92,
+      flexShrink: 0,
+      background: 'rgba(0,0,0,0.3)',
+    }}>
       {/* Loading spinner — shown while image/RAW loads or is retrying */}
       {state === 'loading' && (
         <div style={{

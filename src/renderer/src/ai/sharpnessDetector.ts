@@ -10,6 +10,7 @@ import type {
 interface SharpnessMetrics {
   laplacianVariance: number
   edgeEnergy: number
+  frameSharpness: number
   centerSharpness: number
   faceSharpness?: number
   faceArea?: number
@@ -24,22 +25,22 @@ interface SharpnessThresholds {
 
 const THRESHOLDS: Record<ScanSensitivity, SharpnessThresholds> = {
   low: {
-    blurVariance: 34,
-    blurEdgeEnergy: 13,
-    focusRatio: 0.56,
-    minSubjectSharpness: 24,
+    blurVariance: 6,
+    blurEdgeEnergy: 5,
+    focusRatio: 0.32,
+    minSubjectSharpness: 5,
   },
   medium: {
-    blurVariance: 46,
-    blurEdgeEnergy: 16,
-    focusRatio: 0.68,
-    minSubjectSharpness: 34,
+    blurVariance: 10,
+    blurEdgeEnergy: 7,
+    focusRatio: 0.42,
+    minSubjectSharpness: 7,
   },
   high: {
-    blurVariance: 62,
-    blurEdgeEnergy: 20,
-    focusRatio: 0.8,
-    minSubjectSharpness: 44,
+    blurVariance: 16,
+    blurEdgeEnergy: 10,
+    focusRatio: 0.52,
+    minSubjectSharpness: 10,
   },
 }
 
@@ -80,6 +81,7 @@ function regionBounds(
 export function calculateSharpnessMetrics(image: DecodedImageData, faces: FaceRegion[] = []): SharpnessMetrics {
   let lapSum = 0
   let lapSumSq = 0
+  let absLapSum = 0
   let edgeSum = 0
   let count = 0
 
@@ -93,6 +95,7 @@ export function calculateSharpnessMetrics(image: DecodedImageData, faces: FaceRe
       const lap = 4 * center - left - right - top - bottom
       lapSum += lap
       lapSumSq += lap * lap
+      absLapSum += Math.abs(lap)
       edgeSum += Math.abs(right - left) + Math.abs(bottom - top)
       count++
     }
@@ -101,6 +104,7 @@ export function calculateSharpnessMetrics(image: DecodedImageData, faces: FaceRe
   const mean = count > 0 ? lapSum / count : 0
   const laplacianVariance = count > 0 ? Math.max(0, lapSumSq / count - mean * mean) : 0
   const edgeEnergy = count > 0 ? edgeSum / count : 0
+  const frameSharpness = count > 0 ? absLapSum / count : 0
   const centerSharpness = calculateRegionSharpness(image)
 
   const largestFace = faces.length > 0
@@ -110,6 +114,7 @@ export function calculateSharpnessMetrics(image: DecodedImageData, faces: FaceRe
   return {
     laplacianVariance,
     edgeEnergy,
+    frameSharpness,
     centerSharpness,
     faceSharpness: largestFace ? calculateRegionSharpness(image, largestFace) : undefined,
     faceArea: largestFace?.area,
@@ -162,6 +167,7 @@ export function detectSharpnessIssues(
     detectorVersion: 'sharpness-v1',
     laplacianVariance: Number(metrics.laplacianVariance.toFixed(3)),
     edgeEnergy: Number(metrics.edgeEnergy.toFixed(3)),
+    frameSharpness: Number(metrics.frameSharpness.toFixed(3)),
     centerSharpness: Number(metrics.centerSharpness.toFixed(3)),
     faceSharpness: metrics.faceSharpness === undefined ? '' : Number(metrics.faceSharpness.toFixed(3)),
     faceArea: metrics.faceArea === undefined ? '' : Number(metrics.faceArea.toFixed(4)),
@@ -183,11 +189,12 @@ export function detectSharpnessIssues(
   }
 
   const subjectSharpness = metrics.faceSharpness ?? metrics.centerSharpness
-  const sceneSharpness = Math.max(metrics.laplacianVariance, 1)
+  const sceneSharpness = Math.max(metrics.frameSharpness, 1)
   const focusRatio = subjectSharpness / sceneSharpness
   const focusThreshold = thresholds.focusRatio
+  const hasSubjectSignal = metrics.faceSharpness !== undefined
 
-  if (!isGloballyBlurred && subjectSharpness < minSubjectSharpness && focusRatio < focusThreshold) {
+  if (hasSubjectSignal && !isGloballyBlurred && subjectSharpness < minSubjectSharpness && focusRatio < focusThreshold) {
     issues.push({
       type: 'out_of_focus',
       severity: subjectSharpness < minSubjectSharpness * 0.7 ? 'high' : 'medium',
@@ -214,4 +221,3 @@ export const sharpnessDetector: AiDetector = {
   detect: ({ image, sensitivity, faces, calibration }) =>
     detectSharpnessIssues(image, sensitivity, faces ?? [], calibration),
 }
-

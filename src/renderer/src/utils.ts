@@ -9,6 +9,11 @@ export function toLocalSrc(filePath: string): string {
   return `local-file://img?p=${encodeURIComponent(filePath)}`
 }
 
+/** Convert an absolute file path to a small local thumbnail URL. */
+export function toLocalThumbSrc(filePath: string): string {
+  return `local-file://img?p=${encodeURIComponent(filePath)}&thumb=1`
+}
+
 /**
  * All RAW camera formats supported by macOS sips.
  * Keep this list in sync with RAW_EXTENSIONS in src/main/index.ts.

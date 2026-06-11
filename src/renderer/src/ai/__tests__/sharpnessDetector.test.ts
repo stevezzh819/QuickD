@@ -36,7 +36,7 @@ function softGradient(size = 32): DecodedImageData {
 function focusedBackgroundSoftFace(size = 40): DecodedImageData {
   return imageFromValues(Array.from({ length: size }, (_row, y) =>
     Array.from({ length: size }, (_col, x) => {
-      const inFace = x >= 14 && x <= 25 && y >= 12 && y <= 27
+      const inFace = x >= 10 && x <= 29 && y >= 8 && y <= 31
       if (inFace) return 118 + Math.round((x + y) / (size * 2) * 10)
       return (x + y) % 2 === 0 ? 12 : 242
     })
@@ -85,4 +85,3 @@ describe('sharpness detector', () => {
       .toBeGreaterThan(calculateSharpnessMetrics(softGradient()).laplacianVariance)
   })
 })
-
