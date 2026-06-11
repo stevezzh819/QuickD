@@ -9,7 +9,8 @@ import { AiReviewScreen }    from './components/AiReviewScreen'
 import { SdCardImportModal } from './components/SdCardImportModal'
 import { LangProvider }      from './i18n'
 import { useAiQualityScan }  from './ai/useAiQualityScan'
-import type { AppScreen }    from './types'
+import { recordAiReviewFeedback, recordCullingFeedback } from './ai/adaptiveFeedback'
+import type { ActionType, AppScreen } from './types'
 import type { AiFinding, ScanSensitivity } from './ai/types'
 
 interface Session {
@@ -129,6 +130,14 @@ export default function App(): JSX.Element {
 
   // ── AI review handlers ─────────────────────────────────────────────────────
   const handleAiConfirm = (confirmedFindings: AiFinding[]): void => {
+    if (aiResult) {
+      recordAiReviewFeedback({
+        findings: aiResult.findings,
+        confirmedFindings,
+        sensitivity: aiResult.sensitivity,
+        detectorVersion: aiResult.detectorVersion,
+      }).catch(e => console.warn('[AI feedback] review feedback failed:', e))
+    }
     setAiMarked(confirmedFindings)
     cullingStartRef.current = Date.now()
     setScreen('culling')
@@ -145,8 +154,19 @@ export default function App(): JSX.Element {
     ? session.images.filter(p => !aiMarked.some(finding => finding.path === p))
     : []
 
-  const handleCullingDone = (manuallyDeleted: string[]): void => {
+  const handleCullingDone = (
+    manuallyDeleted: string[],
+    decisions: Array<{ path: string; type: ActionType }>
+  ): void => {
     setElapsedMs(Date.now() - cullingStartRef.current)
+    if (aiResult) {
+      recordCullingFeedback({
+        decisions,
+        aiFindings: aiMarked,
+        sensitivity: aiResult.sensitivity,
+        detectorVersion: aiResult.detectorVersion,
+      }).catch(e => console.warn('[AI feedback] culling feedback failed:', e))
+    }
     // Combine AI-marked + manually deleted for the summary
     setToDeletePaths([...aiMarked.map(finding => finding.path), ...manuallyDeleted])
     setScreen('summary')

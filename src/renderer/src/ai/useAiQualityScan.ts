@@ -1,8 +1,11 @@
 import { useCallback, useRef, useState } from 'react'
 import { createResizedBitmap, imageDataFromImageElement, loadImageElement } from './imageData'
-import { detectExposureIssues } from './exposureDetector'
 import { FaceQualityDetector } from './faceQualityDetector'
-import type { AiFinding, AiScanResult, ScanSensitivity, ScanStatus } from './types'
+import { loadAdaptiveCalibration } from './adaptiveFeedback'
+import { AI_DETECTOR_VERSION, exposureDetector } from './detectors'
+import { lightingDetector } from './lightingDetector'
+import { sharpnessDetector } from './sharpnessDetector'
+import type { AiFinding, AiScanResult, FaceRegion, ScanSensitivity, ScanStatus } from './types'
 
 export function useAiQualityScan() {
   const [status, setStatus] = useState<ScanStatus>('idle')
@@ -35,6 +38,7 @@ export function useAiQualityScan() {
       await faceDetectorRef.current.init(setStatus)
       setStatus('scanning')
 
+      const calibration = await loadAdaptiveCalibration()
       const findings: AiFinding[] = []
       let noFaceCount = 0
       let i = 0
@@ -50,19 +54,30 @@ export function useAiQualityScan() {
         try {
           const img = await loadImageElement(path)
           const imageData = await imageDataFromImageElement(img, 512)
-          const issues = detectExposureIssues(imageData, sensitivity)
+          const issues = exposureDetector.detect({ image: imageData, sensitivity, calibration })
           const bitmap = await createResizedBitmap(img, 640)
+          let faces: FaceRegion[] = []
 
           try {
             const faceAnalysis = faceDetectorRef.current.analyze(bitmap, sensitivity)
             if (!faceAnalysis.hasFace) noFaceCount++
+            faces = faceAnalysis.faces
             issues.push(...faceAnalysis.issues)
           } finally {
             bitmap.close()
           }
 
+          issues.push(...sharpnessDetector.detect({ image: imageData, sensitivity, calibration, faces }))
+          issues.push(...lightingDetector.detect({ image: imageData, sensitivity, calibration, faces }))
+
           if (issues.length > 0) {
-            findings.push({ path, issues })
+            findings.push({
+              path,
+              issues,
+              detectorVersion: AI_DETECTOR_VERSION,
+              modelVersion: 'face_landmarker_float16_v1',
+              sensitivity,
+            })
           }
         } catch (e) {
           console.warn('[AI Quality Scan] skipping image:', path, e)
@@ -77,6 +92,8 @@ export function useAiQualityScan() {
         noFaceCount,
         total: cancelled ? i : images.length,
         cancelled,
+        sensitivity,
+        detectorVersion: AI_DETECTOR_VERSION,
       })
       setStatus(cancelled ? 'cancelled' : 'done')
       setProgress(1)

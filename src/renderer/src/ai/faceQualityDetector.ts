@@ -1,5 +1,5 @@
 import { FaceLandmarker, FilesetResolver, type NormalizedLandmark } from '@mediapipe/tasks-vision'
-import type { AiIssue, ScanSensitivity } from './types'
+import type { AiIssue, FaceRegion, ScanSensitivity } from './types'
 
 const WASM_URL = 'https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.35/wasm'
 const MODEL_URL =
@@ -21,21 +21,10 @@ const COMPOSITION_SCALE: Record<ScanSensitivity, number> = {
   high: 1.18,
 }
 
-interface FaceBox {
-  minX: number
-  minY: number
-  maxX: number
-  maxY: number
-  width: number
-  height: number
-  area: number
-  centerX: number
-  centerY: number
-}
-
 export interface FaceAnalysisResult {
   issues: AiIssue[]
   hasFace: boolean
+  faces: FaceRegion[]
 }
 
 type ModelStatus = 'downloading-model' | 'loading-model'
@@ -76,7 +65,7 @@ async function cacheModel(buf: ArrayBuffer): Promise<void> {
   }
 }
 
-function faceBox(landmarks: NormalizedLandmark[]): FaceBox {
+function faceBox(landmarks: NormalizedLandmark[]): FaceRegion {
   let minX = 1
   let minY = 1
   let maxX = 0
@@ -270,6 +259,7 @@ export class FaceQualityDetector {
     return {
       issues,
       hasFace: result.faceLandmarks.length > 0,
+      faces: result.faceLandmarks.map(faceBox),
     }
   }
 }

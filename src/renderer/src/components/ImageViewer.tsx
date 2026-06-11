@@ -4,14 +4,14 @@ import { SwipeCard, toLocalSrc } from './SwipeCard'
 import { useImageCuller } from '../hooks/useImageCuller'
 import { useKeyboard } from '../hooks/useKeyboard'
 import { useT } from '../i18n'
-import type { EnterFrom } from '../types'
+import type { ActionType, EnterFrom } from '../types'
 
 const PAN_STEP = 160
 
 interface Props {
   images: string[]
   folderPath: string
-  onDone: (toDeletePaths: string[]) => void
+  onDone: (toDeletePaths: string[], decisions: Array<{ path: string; type: ActionType }>) => void
 }
 
 function basename(p: string): string {
@@ -165,7 +165,7 @@ export function ImageViewer({ images, folderPath, onDone }: Props): JSX.Element 
               </button>
             )}
             <button
-              onClick={() => onDone(culler.toDeletePaths)}
+              onClick={() => onDone(culler.toDeletePaths, culler.decisionsByPath)}
               style={primaryBtn}
               className="no-drag"
             >

@@ -124,6 +124,13 @@ export function useImageCuller(images: string[]) {
     () => [...decisions.values()].filter((v) => v === 'delete').length,
     [decisions]
   )
+  const decisionsByPath = useMemo(
+    () => images.flatMap((path, i) => {
+      const type = decisions.get(i)
+      return type ? [{ path, type }] : []
+    }),
+    [images, decisions]
+  )
 
   return {
     viewIndex,
@@ -134,6 +141,7 @@ export function useImageCuller(images: string[]) {
     keptCount,
     deletedCount,
     toDeletePaths,
+    decisionsByPath,
     isDone,
     canUndo,
     currentDecision: decisions.get(viewIndex) ?? null,
