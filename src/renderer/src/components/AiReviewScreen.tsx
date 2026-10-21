@@ -2,7 +2,8 @@ import { useState, useCallback, useEffect } from 'react'
 import { motion, AnimatePresence } from 'framer-motion'
 import { toLocalSrc } from './SwipeCard'
 import { toLocalThumbSrc } from '../utils'
-import { ISSUE_LABEL, ISSUE_SHORT_LABEL } from '../ai/types'
+import { useT } from '../i18n'
+import { ISSUE_SHORT_LABEL } from '../ai/types'
 import type { AiFinding, AiIssueType, AiScanResult } from '../ai/types'
 
 interface Props {
@@ -32,6 +33,7 @@ function primaryIssue(finding: AiFinding): AiIssueType {
 }
 
 export function AiReviewScreen({ result, totalImages, onConfirm, onRescan }: Props): JSX.Element {
+  const t = useT()
   // Paths the user has un-flagged after reviewing the AI quality finding.
   const [cleared,     setCleared]     = useState<Set<string>>(new Set())
   // Path currently open in the full-screen lightbox
@@ -85,10 +87,10 @@ export function AiReviewScreen({ result, totalImages, onConfirm, onRescan }: Pro
               borderRadius: 6, padding: '2px 9px',
               fontSize: 10, fontWeight: 700, color: '#60a5fa', letterSpacing: '0.09em',
             }}>
-              AI
+              {t.aiReviewBadge}
             </div>
             <div style={{ fontSize: 22, fontWeight: 700, letterSpacing: '-0.4px' }}>
-              AI Quality Scan Results
+              {t.aiReviewTitle}
             </div>
             {result.cancelled && (
               <div style={{
@@ -96,21 +98,44 @@ export function AiReviewScreen({ result, totalImages, onConfirm, onRescan }: Pro
                 borderRadius: 6, padding: '2px 8px',
                 fontSize: 10, fontWeight: 600, color: '#fbbf24', letterSpacing: '0.06em',
               }}>
-                Partial
+                {t.aiReviewPartial}
               </div>
             )}
           </div>
 
           <div style={{ fontSize: 13, color: 'rgba(255,255,255,0.42)', lineHeight: 1.65 }}>
             {result.findings.length === 0
-              ? `No quality issues found across ${totalImages} scanned photos.`
-              : `Found ${result.findings.length} photo${result.findings.length !== 1 ? 's' : ''} with likely quality issues out of ${totalImages} scanned.`}
+              ? t.aiReviewNoIssuesSummary(totalImages)
+              : t.aiReviewIssuesSummary(result.findings.length, totalImages)}
             {result.noFaceCount > 0 &&
-              ` ${result.noFaceCount} photo${result.noFaceCount !== 1 ? 's' : ''} had no detectable face and were skipped.`}
+              ` ${t.aiReviewNoFaceNote(result.noFaceCount)}`}
+            {result.skippedCount > 0 &&
+              ` ${t.aiReviewSkippedNote(result.skippedCount)}`}
           </div>
           {result.findings.length > 0 && (
             <div style={{ fontSize: 11.5, color: 'rgba(255,255,255,0.25)', marginTop: 5 }}>
-              Click any photo to clear it if the AI finding is not a reject.
+              {t.aiReviewInstruction}
+            </div>
+          )}
+          {result.scanErrors && result.scanErrors.length > 0 && (
+            <div style={{
+              marginTop: 10,
+              padding: '9px 11px',
+              borderRadius: 8,
+              border: '1px solid rgba(251,191,36,0.28)',
+              background: 'rgba(251,191,36,0.08)',
+              color: 'rgba(255,236,179,0.88)',
+              fontSize: 11.5,
+              lineHeight: 1.55,
+            }}>
+              <div style={{ fontWeight: 700, marginBottom: 2 }}>
+                {t.aiReviewScanErrorsTitle}
+              </div>
+              {result.scanErrors.slice(0, 3).map(error => (
+                <div key={error.path}>
+                  {basename(error.path)}: {t.aiReviewScanErrorMessage(error.message)}
+                </div>
+              ))}
             </div>
           )}
         </motion.div>
@@ -121,10 +146,11 @@ export function AiReviewScreen({ result, totalImages, onConfirm, onRescan }: Pro
           transition={{ delay: 0.07, duration: 0.35, ease: [0.22, 1, 0.36, 1] }}
           style={{ display: 'flex', gap: 10, flexShrink: 0 }}
         >
-          <StatCard value={result.findings.length} label="AI Flagged"    color="#60a5fa" />
-          <StatCard value={cleared.size}          label="Cleared by you" color="#30d158" />
-          <StatCard value={toMark.length}         label="Will be marked" color="#f87171" />
-          <StatCard value={result.noFaceCount}    label="No face / skipped" color="rgba(255,255,255,0.35)" />
+          <StatCard value={result.findings.length} label={t.aiReviewStatFlagged} color="#60a5fa" />
+          <StatCard value={cleared.size}           label={t.aiReviewStatCleared} color="#30d158" />
+          <StatCard value={toMark.length}          label={t.aiReviewStatWillMark} color="#f87171" />
+          <StatCard value={result.analyses.length} label={t.aiReviewStatDecoded} color="rgba(255,255,255,0.5)" />
+          <StatCard value={result.skippedCount}    label={t.aiReviewStatFailed} color={result.skippedCount > 0 ? '#fbbf24' : 'rgba(255,255,255,0.35)'} />
         </motion.div>
 
         {result.findings.length > 0 && (
@@ -158,7 +184,7 @@ export function AiReviewScreen({ result, totalImages, onConfirm, onRescan }: Pro
               fontSize: 11, fontWeight: 600, color: 'rgba(255,255,255,0.28)',
               letterSpacing: '0.09em', textTransform: 'uppercase', flexShrink: 0,
             }}>
-              Flagged photos — click to clear
+              {t.aiReviewGridTitle}
             </div>
 
             {/* Scrollable grid */}
@@ -227,12 +253,12 @@ export function AiReviewScreen({ result, totalImages, onConfirm, onRescan }: Pro
                         fontSize: 9, fontWeight: 700, color: '#fff', letterSpacing: '0.07em',
                         transition: 'background 0.15s',
                       }}>
-                        {isCleared ? '✓ OK' : ISSUE_SHORT_LABEL[mainIssue]}
+                        {isCleared ? `✓ ${t.aiReviewOkBadge}` : ISSUE_SHORT_LABEL[mainIssue]}
                       </div>
 
                       {/* Expand button — bottom right */}
                       <button
-                        title="View full size"
+                        title={t.aiReviewViewFullSize}
                         onClick={e => { e.stopPropagation(); setPreviewPath(filePath) }}
                         style={{
                           position: 'absolute', bottom: 5, right: 5,
@@ -265,7 +291,7 @@ export function AiReviewScreen({ result, totalImages, onConfirm, onRescan }: Pro
                       {finding.issues.slice(0, 3).map((issue, issueIndex) => (
                         <span
                           key={`${filePath}-${issue.type}-${issueIndex}`}
-                          title={issue.message}
+                          title={t.aiIssueDescription[issue.type]}
                           style={{
                             borderRadius: 4,
                             padding: '2px 5px',
@@ -303,9 +329,9 @@ export function AiReviewScreen({ result, totalImages, onConfirm, onRescan }: Pro
             flexDirection: 'column', gap: 14,
           }}>
             <div style={{ fontSize: 48 }}>🎉</div>
-            <div style={{ fontSize: 17, fontWeight: 600 }}>No quality issues found</div>
+            <div style={{ fontSize: 17, fontWeight: 600 }}>{t.aiReviewEmptyTitle}</div>
             <div style={{ fontSize: 13, color: 'rgba(255,255,255,0.38)', textAlign: 'center' }}>
-              Proceed to culling with the full image set.
+              {t.aiReviewEmptyBody}
             </div>
           </div>
         )}
@@ -317,7 +343,7 @@ export function AiReviewScreen({ result, totalImages, onConfirm, onRescan }: Pro
           style={{ display: 'flex', gap: 10, justifyContent: 'flex-end', flexShrink: 0 }}
         >
           <button onClick={onRescan} className="no-drag" style={ghostBtn}>
-            ← Re-scan
+            {t.aiReviewRescan}
           </button>
           <button
             onClick={() => onConfirm(toMark)}
@@ -325,8 +351,8 @@ export function AiReviewScreen({ result, totalImages, onConfirm, onRescan }: Pro
             style={primaryBtn}
           >
             {toMark.length > 0
-              ? `Mark ${toMark.length} for Deletion & Start Culling →`
-              : 'Start Culling →'}
+              ? t.aiReviewMarkAndStart(toMark.length)
+              : t.aiReviewStartCulling}
           </button>
         </motion.div>
       </div>
@@ -381,7 +407,7 @@ export function AiReviewScreen({ result, totalImages, onConfirm, onRescan }: Pro
                 {basename(previewPath)}
               </div>
               <div style={{ fontSize: 11, color: 'rgba(255,255,255,0.22)' }}>
-                Click outside or press ESC to close
+                {t.aiReviewLightboxHint}
               </div>
             </div>
 
@@ -434,6 +460,7 @@ function StatCard({ value, label, color }: { value: number; label: string; color
 }
 
 function IssueChip({ type, count }: { type: AiIssueType; count: number }): JSX.Element {
+  const t = useT()
   return (
     <div style={{
       display: 'inline-flex',
@@ -448,7 +475,7 @@ function IssueChip({ type, count }: { type: AiIssueType; count: number }): JSX.E
       fontWeight: 600,
       lineHeight: 1,
     }}>
-      <span>{ISSUE_LABEL[type]}</span>
+      <span>{t.aiIssueLabel[type]}</span>
       <span style={{
         minWidth: 18,
         textAlign: 'center',

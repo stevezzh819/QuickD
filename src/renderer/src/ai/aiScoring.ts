@@ -1,8 +1,8 @@
 import { calculateExposureMetrics } from './exposureDetector'
 import { calculateLightingMetrics } from './lightingDetector'
 import { calculateSharpnessMetrics } from './sharpnessDetector'
-import type { IqaRuntimeScore } from './iqaRuntime'
-import type { AiIssue, AiModelPrediction, AiScoreModuleOutput, DecodedImageData, FaceRegion } from './types'
+import type { AiIssue, AiScoreModuleOutput, DecodedImageData, FaceRegion } from './types'
+import type { PoseAnalysisResult } from './poseLandmarkerDetector'
 
 function clamp(n: number, min = 0, max = 1): number {
   return Math.max(min, Math.min(max, n))
@@ -28,13 +28,13 @@ export function buildAiScoreModules(args: {
   image: DecodedImageData
   faces: FaceRegion[]
   issues: AiIssue[]
-  modelPrediction?: AiModelPrediction | null
-  iqaScore?: IqaRuntimeScore | null
+  pose?: PoseAnalysisResult
+  subjectSignal?: { hasSignal: boolean; intentionalNonHuman: boolean; confidence: number; reason: string }
 }): AiScoreModuleOutput[] {
   const exposure = calculateExposureMetrics(args.image)
   const sharpness = calculateSharpnessMetrics(args.image, args.faces)
   const lighting = calculateLightingMetrics(args.image, args.faces)
-  const cvIssueTypes = new Set(['blurred', 'out_of_focus', 'under_exposed', 'over_exposed', 'black_frame', 'white_frame', 'missed_flash'])
+  const cvIssueTypes = new Set(['blurred', 'out_of_focus', 'under_exposed', 'over_exposed', 'black_frame', 'white_frame', 'missed_flash', 'no_subject'])
   const faceIssueTypes = new Set(['closed_eyes', 'weird_composition'])
 
   const blurRisk = Math.max(
@@ -53,7 +53,13 @@ export function buildAiScoreModules(args: {
 
   const faceConfidence = round(Math.max(
     issueConfidence(args.issues, faceIssueTypes),
-    args.faces.length === 0 ? 0.18 : 0
+    args.faces.length === 0 && !args.pose?.hasPose ? 0.08 : 0
+  ))
+  const subjectConfidence = round(Math.max(
+    args.faces.length > 0 ? 0.9 : 0,
+    args.pose?.hasPose ? 0.82 : 0,
+    args.subjectSignal?.confidence ?? 0,
+    issueConfidence(args.issues, new Set(['no_subject']))
   ))
 
   const modules: AiScoreModuleOutput[] = [
@@ -91,42 +97,13 @@ export function buildAiScoreModules(args: {
       scores: {
         faceCount: args.faces.length,
         largestFaceArea: round(Math.max(0, ...args.faces.map(face => face.area))),
+        poseCount: args.pose?.poses.length ?? 0,
+        largestPoseArea: round(args.pose?.largestPoseArea ?? 0),
+        poseVisibleLandmarks: args.pose?.visibleLandmarks ?? 0,
+        subjectSignalConfidence: round(args.subjectSignal?.confidence ?? 0),
+        subjectSignalReason: args.subjectSignal?.reason ?? '',
       },
-      message: 'MediaPipe face, blink, and face-composition checks.',
-    },
-    {
-      id: 'onnx_quality',
-      label: 'ONNX Quality',
-      version: args.modelPrediction?.modelVersion ?? 'not-loaded',
-      available: Boolean(args.modelPrediction),
-      confidence: round(args.modelPrediction?.rejectProbability ?? 0),
-      issues: [],
-      scores: {
-        rejectProbability: round(args.modelPrediction?.rejectProbability ?? 0),
-        ...Object.fromEntries(
-          Object.entries(args.modelPrediction?.categories ?? {}).map(([key, value]) => [key, round(value ?? 0)])
-        ),
-      },
-      message: args.modelPrediction ? 'Bundled ONNX quality model output.' : 'No bundled ONNX quality model is installed yet.',
-    },
-    {
-      id: 'iqa',
-      label: 'IQA Model',
-      version: args.iqaScore?.version ?? 'pyiqa-niqe-brisque-v1',
-      available: Boolean(args.iqaScore?.available),
-      confidence: round(args.iqaScore?.scores.iqaRisk ?? 0),
-      issues: [],
-      scores: {
-        niqe: round(args.iqaScore?.scores.niqe ?? 0, 4),
-        brisque: round(args.iqaScore?.scores.brisque ?? 0, 4),
-        niqeRisk: round(args.iqaScore?.scores.niqeRisk ?? 0, 4),
-        brisqueRisk: round(args.iqaScore?.scores.brisqueRisk ?? 0, 4),
-        iqaRisk: round(args.iqaScore?.scores.iqaRisk ?? 0, 4),
-        error: args.iqaScore?.error ?? '',
-      },
-      message: args.iqaScore?.available
-        ? 'pyiqa no-reference IQA using NIQE and BRISQUE.'
-        : 'pyiqa is unavailable or still not installed for this machine.',
+      message: `MediaPipe face, blink, face-composition, and pose subject checks. Subject signal ${subjectConfidence}.`,
     },
     {
       id: 'aesthetic',

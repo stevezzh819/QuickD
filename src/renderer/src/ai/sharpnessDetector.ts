@@ -1,5 +1,4 @@
 import type {
-  AdaptiveCalibration,
   AiDetector,
   AiIssue,
   DecodedImageData,
@@ -19,32 +18,42 @@ interface SharpnessMetrics {
 interface SharpnessThresholds {
   blurVariance: number
   blurEdgeEnergy: number
+  softMotionVariance: number
+  softMotionEdgeEnergy: number
   focusRatio: number
   minSubjectSharpness: number
+  softFaceSharpness: number
 }
 
 const THRESHOLDS: Record<ScanSensitivity, SharpnessThresholds> = {
   low: {
     blurVariance: 6,
     blurEdgeEnergy: 5,
+    softMotionVariance: 430,
+    softMotionEdgeEnergy: 17,
     focusRatio: 0.32,
     minSubjectSharpness: 5,
+    softFaceSharpness: 8,
   },
   medium: {
     blurVariance: 10,
     blurEdgeEnergy: 7,
+    softMotionVariance: 650,
+    softMotionEdgeEnergy: 14,
     focusRatio: 0.42,
     minSubjectSharpness: 7,
+    softFaceSharpness: 13,
   },
   high: {
     blurVariance: 16,
     blurEdgeEnergy: 10,
+    softMotionVariance: 820,
+    softMotionEdgeEnergy: 11,
     focusRatio: 0.52,
     minSubjectSharpness: 10,
+    softFaceSharpness: 14,
   },
 }
-
-const OFFSET_LIMIT = 0.22
 
 function clamp(n: number, min: number, max: number): number {
   return Math.max(min, Math.min(max, n))
@@ -144,25 +153,19 @@ export function calculateRegionSharpness(
   return count > 0 ? sum / count : 0
 }
 
-function thresholdOffset(calibration: AdaptiveCalibration | undefined, type: 'blurred' | 'out_of_focus'): number {
-  return clamp(calibration?.thresholdOffsets[type] ?? 0, -OFFSET_LIMIT, OFFSET_LIMIT)
-}
-
-function adjusted(base: number, calibration: AdaptiveCalibration | undefined, type: 'blurred' | 'out_of_focus'): number {
-  return base * (1 + thresholdOffset(calibration, type))
-}
-
 export function detectSharpnessIssues(
   image: DecodedImageData,
   sensitivity: ScanSensitivity,
-  faces: FaceRegion[] = [],
-  calibration?: AdaptiveCalibration
+  faces: FaceRegion[] = []
 ): AiIssue[] {
   const metrics = calculateSharpnessMetrics(image, faces)
   const thresholds = THRESHOLDS[sensitivity]
-  const blurVariance = adjusted(thresholds.blurVariance, calibration, 'blurred')
-  const blurEdgeEnergy = adjusted(thresholds.blurEdgeEnergy, calibration, 'blurred')
-  const minSubjectSharpness = adjusted(thresholds.minSubjectSharpness, calibration, 'out_of_focus')
+  const blurVariance = thresholds.blurVariance
+  const blurEdgeEnergy = thresholds.blurEdgeEnergy
+  const softMotionVariance = thresholds.softMotionVariance
+  const softMotionEdgeEnergy = thresholds.softMotionEdgeEnergy
+  const minSubjectSharpness = thresholds.minSubjectSharpness
+  const softFaceSharpness = thresholds.softFaceSharpness
   const commonMetrics = {
     detectorVersion: 'sharpness-v1',
     laplacianVariance: Number(metrics.laplacianVariance.toFixed(3)),
@@ -173,10 +176,17 @@ export function detectSharpnessIssues(
     faceArea: metrics.faceArea === undefined ? '' : Number(metrics.faceArea.toFixed(4)),
     blurThreshold: Number(blurVariance.toFixed(3)),
     edgeThreshold: Number(blurEdgeEnergy.toFixed(3)),
+    softMotionVarianceThreshold: Number(softMotionVariance.toFixed(3)),
+    softMotionEdgeThreshold: Number(softMotionEdgeEnergy.toFixed(3)),
+    softFaceThreshold: Number(softFaceSharpness.toFixed(3)),
   }
 
   const issues: AiIssue[] = []
   const isGloballyBlurred = metrics.laplacianVariance < blurVariance && metrics.edgeEnergy < blurEdgeEnergy
+  const isSoftMotionBlur =
+    metrics.laplacianVariance < softMotionVariance &&
+    metrics.edgeEnergy >= softMotionEdgeEnergy &&
+    metrics.centerSharpness >= 7
 
   if (isGloballyBlurred) {
     issues.push({
@@ -188,13 +198,38 @@ export function detectSharpnessIssues(
     })
   }
 
+  if (!isGloballyBlurred && isSoftMotionBlur) {
+    issues.push({
+      type: 'blurred',
+      severity: metrics.laplacianVariance < softMotionVariance * 0.72 ? 'high' : 'medium',
+      confidence: clamp(
+        0.66 + (softMotionVariance - metrics.laplacianVariance) / Math.max(1, softMotionVariance) * 0.2,
+        0.66,
+        0.91
+      ),
+      message: 'The frame has smeared detail consistent with motion blur or missed focus.',
+      metrics: {
+        ...commonMetrics,
+        reason: 'soft_motion_band',
+      },
+    })
+  }
+
   const subjectSharpness = metrics.faceSharpness ?? metrics.centerSharpness
   const sceneSharpness = Math.max(metrics.frameSharpness, 1)
   const focusRatio = subjectSharpness / sceneSharpness
   const focusThreshold = thresholds.focusRatio
   const hasSubjectSignal = metrics.faceSharpness !== undefined
 
-  if (hasSubjectSignal && !isGloballyBlurred && subjectSharpness < minSubjectSharpness && focusRatio < focusThreshold) {
+  const isSoftDetectedSubject =
+    hasSubjectSignal &&
+    !isGloballyBlurred &&
+    (
+      (subjectSharpness < minSubjectSharpness && focusRatio < focusThreshold) ||
+      (subjectSharpness < softFaceSharpness && focusRatio < 1.1)
+    )
+
+  if (isSoftDetectedSubject) {
     issues.push({
       type: 'out_of_focus',
       severity: subjectSharpness < minSubjectSharpness * 0.7 ? 'high' : 'medium',
@@ -218,6 +253,6 @@ export function detectSharpnessIssues(
 export const sharpnessDetector: AiDetector = {
   id: 'sharpness',
   version: 'sharpness-v1',
-  detect: ({ image, sensitivity, faces, calibration }) =>
-    detectSharpnessIssues(image, sensitivity, faces ?? [], calibration),
+  detect: ({ image, sensitivity, faces }) =>
+    detectSharpnessIssues(image, sensitivity, faces ?? []),
 }

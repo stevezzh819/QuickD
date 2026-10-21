@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react'
 import { motion } from 'framer-motion'
 import { RAW_EXTS, toLocalThumbSrc } from '../utils'
+import { useT } from '../i18n'
 import type { ScanStatus } from '../ai/types'
 
 interface Props {
@@ -16,15 +17,10 @@ function basename(p: string): string {
   return p.split(/[\\/]/).pop() ?? p
 }
 
-const STATUS_LABEL: Partial<Record<ScanStatus, string>> = {
-  'downloading-model': 'Downloading AI Model…',
-  'loading-model':     'Loading AI Model…',
-  'scanning':          'Scanning Image Quality…',
-}
-
 export function AiScanningScreen({
   status, currentFile, scannedCount, total, progress, onCancel,
 }: Props): JSX.Element {
+  const t = useT()
   const isScanning = status === 'scanning'
   const currentExt = currentFile?.split('.').pop()?.toLowerCase() ?? ''
   const canLoadCheapPreview = Boolean(currentFile && !RAW_EXTS.has(currentExt))
@@ -124,7 +120,7 @@ export function AiScanningScreen({
                   color: 'rgba(255,255,255,0.28)',
                   letterSpacing: '0.04em',
                 }}>
-                  RAW preview skipped during scan
+                  {t.aiScanRawPreviewSkipped}
                 </span>
               )}
             </div>
@@ -148,7 +144,7 @@ export function AiScanningScreen({
               fontSize: 9, fontWeight: 700, color: '#fff', letterSpacing: '0.1em',
             }}
           >
-            AI SCAN
+            {t.aiScanBadge}
           </motion.div>
 
           {/* Scanned count */}
@@ -166,7 +162,7 @@ export function AiScanningScreen({
         {/* Status label */}
         <div style={{ textAlign: 'center' }}>
           <div style={{ fontSize: 19, fontWeight: 700, letterSpacing: '-0.3px', marginBottom: 8 }}>
-            {STATUS_LABEL[status] ?? 'Preparing…'}
+            {t.aiScanStatus[status] ?? t.aiScanPreparing}
           </div>
           <div style={{
             fontSize: 12.5, color: 'rgba(255,255,255,0.35)',
@@ -174,7 +170,7 @@ export function AiScanningScreen({
           }}>
             {isScanning && currentFile
               ? basename(currentFile)
-              : 'This only happens once — model is cached for offline use.'}
+              : t.aiScanCachedModel}
           </div>
         </div>
 
@@ -215,7 +211,7 @@ export function AiScanningScreen({
             e.currentTarget.style.color = 'rgba(255,255,255,0.35)'
           }}
         >
-          Cancel
+          {t.aiScanCancel}
         </button>
       </div>
     </div>

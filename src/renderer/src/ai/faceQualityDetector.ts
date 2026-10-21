@@ -10,15 +10,9 @@ const DB_STORE = 'models'
 const MODEL_KEY = 'face_landmarker_v1'
 
 const BLINK_THRESHOLD: Record<ScanSensitivity, number> = {
-  low: 0.25,
-  medium: 0.35,
-  high: 0.48,
-}
-
-const COMPOSITION_SCALE: Record<ScanSensitivity, number> = {
-  low: 0.82,
-  medium: 1,
-  high: 1.18,
+  low: 0.24,
+  medium: 0.14,
+  high: 0.1,
 }
 
 export interface FaceAnalysisResult {
@@ -95,28 +89,28 @@ function faceBox(landmarks: NormalizedLandmark[]): FaceRegion {
 
 export function detectCompositionIssuesFromFaces(
   faces: NormalizedLandmark[][],
-  sensitivity: ScanSensitivity
+  _sensitivity: ScanSensitivity
 ): AiIssue[] {
   if (faces.length === 0) return []
 
-  const scale = COMPOSITION_SCALE[sensitivity]
   const boxes = faces.map(faceBox)
   const largest = boxes.reduce((best, box) => (box.area > best.area ? box : best), boxes[0])
   const issues: AiIssue[] = []
 
-  const edgeMargin = 0.012 * scale
-  const touchesEdge =
-    largest.minX <= edgeMargin ||
-    largest.minY <= edgeMargin ||
-    largest.maxX >= 1 - edgeMargin ||
-    largest.maxY >= 1 - edgeMargin
+  const edgeMargin = 0.006
+  const halfCropCenterMargin = 0.1
+  const likelyHalfCropped =
+    (largest.minX <= edgeMargin && largest.centerX <= halfCropCenterMargin) ||
+    (largest.maxX >= 1 - edgeMargin && largest.centerX >= 1 - halfCropCenterMargin) ||
+    (largest.minY <= edgeMargin && largest.centerY <= halfCropCenterMargin) ||
+    (largest.maxY >= 1 - edgeMargin && largest.centerY >= 1 - halfCropCenterMargin)
 
-  if (touchesEdge && largest.area >= 0.035) {
+  if (likelyHalfCropped && largest.area >= 0.018) {
     issues.push({
       type: 'weird_composition',
       severity: 'medium',
-      confidence: 0.82,
-      message: 'A detected face appears cropped by the frame edge.',
+      confidence: 0.78,
+      message: 'A detected face appears heavily cropped by the frame edge.',
       metrics: {
         reason: 'edge_crop',
         faceArea: Number(largest.area.toFixed(4)),
@@ -126,60 +120,6 @@ export function detectCompositionIssuesFromFaces(
         maxY: Number(largest.maxY.toFixed(4)),
       },
     })
-  }
-
-  if (largest.area <= 0.0035 * scale && faces.length <= 2) {
-    issues.push({
-      type: 'weird_composition',
-      severity: 'low',
-      confidence: 0.68,
-      message: 'The detected face is extremely small in the frame.',
-      metrics: {
-        reason: 'tiny_face',
-        faceArea: Number(largest.area.toFixed(4)),
-      },
-    })
-  }
-
-  const offCenter =
-    largest.centerX <= 0.08 * scale ||
-    largest.centerX >= 1 - 0.08 * scale ||
-    largest.centerY <= 0.07 * scale ||
-    largest.centerY >= 1 - 0.07 * scale
-
-  if (offCenter && largest.area >= 0.01 && largest.area <= 0.18) {
-    issues.push({
-      type: 'weird_composition',
-      severity: 'low',
-      confidence: 0.7,
-      message: 'The main detected face is pushed against the edge of the frame.',
-      metrics: {
-        reason: 'edge_weighted',
-        centerX: Number(largest.centerX.toFixed(4)),
-        centerY: Number(largest.centerY.toFixed(4)),
-        faceArea: Number(largest.area.toFixed(4)),
-      },
-    })
-  }
-
-  const landmarks = faces[boxes.indexOf(largest)]
-  const leftEye = landmarks[33]
-  const rightEye = landmarks[263]
-  if (leftEye && rightEye && largest.area >= 0.025) {
-    const angle = Math.abs(Math.atan2(rightEye.y - leftEye.y, rightEye.x - leftEye.x) * 180 / Math.PI)
-    if (angle >= 32 / scale) {
-      issues.push({
-        type: 'weird_composition',
-        severity: 'low',
-        confidence: 0.66,
-        message: 'The detected face has a severe tilt.',
-        metrics: {
-          reason: 'severe_tilt',
-          angle: Number(angle.toFixed(2)),
-          faceArea: Number(largest.area.toFixed(4)),
-        },
-      })
-    }
   }
 
   return issues

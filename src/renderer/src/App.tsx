@@ -6,12 +6,10 @@ import { SummaryScreen }     from './components/SummaryScreen'
 import { AiPromptModal }     from './components/AiPromptModal'
 import { AiScanningScreen }  from './components/AiScanningScreen'
 import { AiReviewScreen }    from './components/AiReviewScreen'
-import { AiDebugScreen }     from './components/AiDebugScreen'
 import { SdCardImportModal } from './components/SdCardImportModal'
 import { LangProvider }      from './i18n'
 import { useAiQualityScan }  from './ai/useAiQualityScan'
-import { recordAiReviewFeedback, recordCullingFeedback } from './ai/adaptiveFeedback'
-import type { ActionType, AppScreen } from './types'
+import type { AppScreen } from './types'
 import type { AiFinding, ScanSensitivity } from './ai/types'
 
 interface Session {
@@ -26,6 +24,8 @@ const screenTransition = {
   transition: { duration: 0.28, ease: [0.22, 1, 0.36, 1] },
 }
 
+const FIXED_AI_SCAN_SENSITIVITY: ScanSensitivity = 'medium'
+
 export default function App(): JSX.Element {
   const [screen,       setScreen]       = useState<AppScreen>('welcome')
   const [session,      setSession]      = useState<Session | null>(null)
@@ -39,7 +39,6 @@ export default function App(): JSX.Element {
 
   const cullingStartRef = useRef<number>(0)
   const sdCardCheckInFlightRef = useRef(false)
-  const screenBeforeDebugRef = useRef<AppScreen>('welcome')
 
   const {
     status: aiStatus, progress, scannedCount, currentFile,
@@ -124,22 +123,14 @@ export default function App(): JSX.Element {
     setScreen('culling')
   }
 
-  const handleStartScan = (sensitivity: ScanSensitivity): void => {
+  const handleStartScan = (): void => {
     if (!session) return
     setScreen('ai-scanning')
-    scan(session.images, sensitivity)
+    scan(session.images, FIXED_AI_SCAN_SENSITIVITY)
   }
 
   // ── AI review handlers ─────────────────────────────────────────────────────
   const handleAiConfirm = (confirmedFindings: AiFinding[]): void => {
-    if (aiResult) {
-      recordAiReviewFeedback({
-        findings: aiResult.findings,
-        confirmedFindings,
-        sensitivity: aiResult.sensitivity,
-        detectorVersion: aiResult.detectorVersion,
-      }).catch(e => console.warn('[AI feedback] review feedback failed:', e))
-    }
     setAiMarked(confirmedFindings)
     cullingStartRef.current = Date.now()
     setScreen('culling')
@@ -156,26 +147,15 @@ export default function App(): JSX.Element {
     ? session.images.filter(p => !aiMarked.some(finding => finding.path === p))
     : []
 
-  const handleCullingDone = (
-    manuallyDeleted: string[],
-    decisions: Array<{ path: string; type: ActionType }>
-  ): void => {
+  const handleCullingDone = (manuallyDeleted: string[]): void => {
     setElapsedMs(Date.now() - cullingStartRef.current)
-    if (aiResult) {
-      recordCullingFeedback({
-        decisions,
-        aiFindings: aiMarked,
-        sensitivity: aiResult.sensitivity,
-        detectorVersion: aiResult.detectorVersion,
-      }).catch(e => console.warn('[AI feedback] culling feedback failed:', e))
-    }
     // Combine AI-marked + manually deleted for the summary
     setToDeletePaths([...aiMarked.map(finding => finding.path), ...manuallyDeleted])
     setScreen('summary')
   }
 
-  const handleConfirmDelete = async (): Promise<void> => {
-    await window.api.deleteFiles(toDeletePaths)
+  const handleConfirmDelete = async (): Promise<DeleteFileResult[]> => {
+    return window.api.deleteFiles(toDeletePaths)
   }
 
   const handleReset = (): void => {
@@ -195,7 +175,6 @@ export default function App(): JSX.Element {
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent): void => {
       if (e.key !== 'Escape') return
-      if (screen === 'ai-debug')    { setScreen(screenBeforeDebugRef.current); return }
       if (screen === 'ai-prompt')   { handleReset(); return }
       if (screen === 'ai-review')   { setScreen('ai-prompt'); return }
       if (screen === 'culling')     { handleReset(); return }
@@ -205,24 +184,8 @@ export default function App(): JSX.Element {
     return () => window.removeEventListener('keydown', onKeyDown)
   }, [screen, toDeletePaths]) // eslint-disable-line react-hooks/exhaustive-deps
 
-  useEffect(() => {
-    if (!import.meta.env.DEV) return
-    const onKeyDown = (e: KeyboardEvent): void => {
-      if (!(e.metaKey && e.shiftKey && e.key.toLowerCase() === 'd')) return
-      e.preventDefault()
-      e.stopPropagation()
-      setScreen(current => {
-        if (current === 'ai-debug') return screenBeforeDebugRef.current
-        screenBeforeDebugRef.current = current
-        return 'ai-debug'
-      })
-    }
-    window.addEventListener('keydown', onKeyDown, { capture: true })
-    return () => window.removeEventListener('keydown', onKeyDown, { capture: true })
-  }, [])
-
   // Screens that show the copyright label
-  const showCredit = screen !== 'culling' && screen !== 'ai-scanning' && screen !== 'ai-debug'
+  const showCredit = screen !== 'culling' && screen !== 'ai-scanning'
 
   return (
     <LangProvider>
@@ -268,12 +231,6 @@ export default function App(): JSX.Element {
           {screen === 'welcome' && (
             <motion.div key="welcome" style={{ width: '100%', height: '100%' }} {...screenTransition}>
               <FolderSelector onFolderSelected={handleFolderSelected} />
-            </motion.div>
-          )}
-
-          {import.meta.env.DEV && screen === 'ai-debug' && (
-            <motion.div key="ai-debug" style={{ width: '100%', height: '100%' }} {...screenTransition}>
-              <AiDebugScreen onClose={() => setScreen(screenBeforeDebugRef.current)} />
             </motion.div>
           )}
 

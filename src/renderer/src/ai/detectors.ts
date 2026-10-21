@@ -1,7 +1,7 @@
 import { detectExposureIssues } from './exposureDetector'
 import type { AiDetector } from './types'
 
-export const AI_DETECTOR_VERSION = 'adaptive-local-v1'
+export const AI_DETECTOR_VERSION = 'hard-rules-v2'
 
 export const exposureDetector: AiDetector = {
   id: 'exposure',

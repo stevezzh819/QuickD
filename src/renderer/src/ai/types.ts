@@ -8,6 +8,7 @@ export type AiIssueType =
   | 'blurred'
   | 'out_of_focus'
   | 'missed_flash'
+  | 'no_subject'
 
 export type AiSeverity = 'low' | 'medium' | 'high'
 
@@ -30,44 +31,16 @@ export interface AiIssue {
   metrics?: Record<string, number | string | boolean>
 }
 
-export type HumanAiCategory =
-  | 'pass'
-  | 'low_light'
-  | AiIssueType
-  | 'other'
-
-export type LabelSource = 'debug_lab' | 'ai_review' | 'culling'
-
-export interface AiModelManifest {
-  modelVersion: string
-  runtime: 'onnxruntime-web'
-  modelPath: string
-  inputSize: number
-  categories: Exclude<HumanAiCategory, 'pass' | 'other'>[]
-  thresholds: {
-    rejectProbability: number
-    categories?: Partial<Record<Exclude<HumanAiCategory, 'pass' | 'other'>, number>>
-  }
-  metrics: {
-    validationPrecision: number
-    validationRecall: number
-    falsePositiveRate: number
-  }
-  checksum: string
-}
-
-export interface AiModelPrediction {
-  modelVersion: string
+export interface FinalAiPrediction {
   rejectProbability: number
-  categories: Partial<Record<Exclude<HumanAiCategory, 'pass' | 'other'>, number>>
+  decision: 'pass' | 'fail'
+  reasons: string[]
 }
 
 export type AiScoreModuleId =
   | 'classical_cv'
   | 'face_quality'
-  | 'onnx_quality'
   | 'aesthetic'
-  | 'iqa'
 
 export interface AiScoreModuleOutput {
   id: AiScoreModuleId
@@ -84,25 +57,25 @@ export interface AiFinding {
   path: string
   issues: AiIssue[]
   detectorVersion?: string
-  modelVersion?: string
   sensitivity?: ScanSensitivity
 }
 
 export interface AiImageAnalysis extends AiFinding {
   scores: Record<string, number | string | boolean>
   moduleScores?: AiScoreModuleOutput[]
-  modelPrediction?: AiModelPrediction
+  finalPrediction?: FinalAiPrediction
 }
 
 export interface AiScanResult {
   findings: AiFinding[]
   analyses: AiImageAnalysis[]
   noFaceCount: number
+  skippedCount: number
+  scanErrors?: Array<{ path: string; message: string }>
   total: number
   cancelled: boolean
   sensitivity: ScanSensitivity
   detectorVersion: string
-  modelVersion?: string
 }
 
 export interface DecodedImageData {
@@ -121,6 +94,7 @@ export const ISSUE_LABEL: Record<AiIssueType, string> = {
   blurred: 'Blurred',
   out_of_focus: 'Out of focus',
   missed_flash: 'Missed flash',
+  no_subject: 'No subject',
 }
 
 export const ISSUE_SHORT_LABEL: Record<AiIssueType, string> = {
@@ -133,12 +107,12 @@ export const ISSUE_SHORT_LABEL: Record<AiIssueType, string> = {
   blurred: 'BLUR',
   out_of_focus: 'FOCUS',
   missed_flash: 'FLASH',
+  no_subject: 'NO SUBJ',
 }
 
 export interface AiDetectorContext {
   image: DecodedImageData
   sensitivity: ScanSensitivity
-  calibration?: AdaptiveCalibration
   faces?: FaceRegion[]
 }
 
@@ -158,30 +132,4 @@ export interface FaceRegion {
   area: number
   centerX: number
   centerY: number
-}
-
-export interface AdaptiveCalibration {
-  thresholdOffsets: Partial<Record<AiIssueType, number>>
-  sampleCounts: Partial<Record<AiIssueType, number>>
-  updatedAt: number
-}
-
-export interface AiFeedbackRecord {
-  pathHash: string
-  issueTypes: AiIssueType[]
-  humanCategory?: HumanAiCategory
-  humanVerdict?: 'pass' | 'fail'
-  modelPredictions?: Partial<Record<Exclude<HumanAiCategory, 'pass' | 'other'>, number>>
-  rejectProbability?: number
-  modelVersion?: string
-  trainingDatasetVersion?: string
-  labelSource?: LabelSource
-  sourcePath?: string
-  scores: Record<string, number | string | boolean>
-  aiAction: 'flagged' | 'none'
-  userAction: 'confirmed_delete' | 'cleared' | 'manual_delete' | 'manual_keep'
-  sensitivity: ScanSensitivity
-  timestamp: number
-  appVersion: string
-  detectorVersion: string
 }

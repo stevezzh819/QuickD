@@ -27,39 +27,11 @@ interface ImportResult {
   total: number
 }
 
-type AiDatasetDecision = 'pass' | 'fail' | 'maybe' | 'unlabelled'
-type AiDatasetFailureReason =
-  | 'blurred'
-  | 'out_of_focus'
-  | 'underexposed'
-  | 'overexposed'
-  | 'blinked_subject'
-  | 'no_subject'
-  | 'bad_composition'
-  | 'missing_flash'
-  | 'duplicate'
-  | 'bad_expression'
-  | 'motion_blur'
-  | 'high_noise'
-  | 'harsh_flash'
-  | 'highlight_clipped'
-  | 'shadow_crushed'
-  | 'subject_cut_off'
-  | 'face_blocked'
-  | 'weird_crop'
-  | 'unclear_subject'
-
-interface AiDatasetLabelPatch {
-  decision?: AiDatasetDecision
-  failure_reasons?: AiDatasetFailureReason[]
-  notes?: string
-  labelled_by?: 'manual' | 'manual_correction' | 'ai_accepted'
-}
-
-interface AiDatasetExportOptions {
-  includeMaybe?: boolean
-  copyImages?: boolean
-  seed?: number
+interface DeleteFileResult {
+  path: string
+  ok: boolean
+  skipped?: boolean
+  error?: string
 }
 
 const api = {
@@ -71,35 +43,11 @@ const api = {
   getImages: (folderPath: string): Promise<string[]> =>
     ipcRenderer.invoke('fs:get-images', folderPath),
 
-  deleteFiles: (
-    paths: string[]
-  ): Promise<Array<{ path: string; ok: boolean; error?: string }>> =>
+  readImageBytes: (filePath: string, maxEdge?: number): Promise<ArrayBuffer> =>
+    ipcRenderer.invoke('fs:read-image-bytes', filePath, maxEdge),
+
+  deleteFiles: (paths: string[]): Promise<DeleteFileResult[]> =>
     ipcRenderer.invoke('fs:delete-files', paths),
-
-  openAiDatasetProject: (folderPath: string): Promise<unknown> =>
-    ipcRenderer.invoke('aiDataset:openProject', folderPath),
-
-  updateAiDatasetLabel: (
-    folderPath: string,
-    imageId: string,
-    patch: AiDatasetLabelPatch
-  ): Promise<unknown> =>
-    ipcRenderer.invoke('aiDataset:updateLabel', folderPath, imageId, patch),
-
-  undoAiDatasetLabel: (folderPath: string): Promise<unknown> =>
-    ipcRenderer.invoke('aiDataset:undo', folderPath),
-
-  saveAiDatasetPredictions: (folderPath: string, predictions: unknown[]): Promise<unknown> =>
-    ipcRenderer.invoke('aiDataset:savePredictions', folderPath, predictions),
-
-  exportAiDataset: (folderPath: string, options?: AiDatasetExportOptions): Promise<unknown> =>
-    ipcRenderer.invoke('aiDataset:export', folderPath, options),
-
-  getAiDatasetStats: (folderPath: string): Promise<unknown> =>
-    ipcRenderer.invoke('aiDataset:getStats', folderPath),
-
-  scoreIqaImage: (filePath: string): Promise<unknown> =>
-    ipcRenderer.invoke('iqa:score-image', filePath),
 
   openExternal: (url: string): Promise<void> =>
     ipcRenderer.invoke('shell:open-external', url),

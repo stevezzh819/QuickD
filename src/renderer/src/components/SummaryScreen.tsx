@@ -11,7 +11,7 @@ interface Props {
   toDeletePaths:  string[]
   aiFindings?:    AiFinding[]
   elapsedMs:      number
-  onConfirmDelete: () => Promise<void>
+  onConfirmDelete: () => Promise<DeleteFileResult[]>
   onBack:      () => void
   onStartOver: () => void
 }
@@ -49,15 +49,34 @@ export function SummaryScreen({
   )
   const [isDeleting, setIsDeleting] = useState(false)
   const [isDone, setIsDone] = useState(false)
+  const [results, setResults] = useState<DeleteFileResult[]>([])
+  const [deleteError, setDeleteError] = useState<string | null>(null)
   const t = useT()
 
   const keptCount = totalImages - toDeletePaths.length
   const savedMs = estimatedSavedMs(totalImages, elapsedMs)
+  const failures = results.filter(result => !result.ok)
+  const trashedCount = results.filter(result => result.ok && !result.skipped).length
 
   const handleConfirm = async (): Promise<void> => {
     setIsDeleting(true)
-    await onConfirmDelete()
-    setIsDone(true)
+    setDeleteError(null)
+    try {
+      const nextResults = await onConfirmDelete()
+      const merged = new Map(results.map(result => [result.path, result]))
+      for (const result of nextResults) {
+        const previous = merged.get(result.path)
+        if (result.skipped && previous?.ok && !previous.skipped) continue
+        merged.set(result.path, result)
+      }
+      const mergedResults = [...merged.values()]
+      setResults(mergedResults)
+      setIsDone(mergedResults.every(result => result.ok))
+    } catch (error) {
+      setDeleteError(error instanceof Error ? error.message : String(error))
+    } finally {
+      setIsDeleting(false)
+    }
   }
 
   if (isDone) {
@@ -98,7 +117,7 @@ export function SummaryScreen({
             ✓
           </div>
           <div style={{ fontSize: 22, fontWeight: 600, marginBottom: 8 }}>
-            {t.movedToTrash(toDeletePaths.length)}
+            {t.movedToTrash(trashedCount)}
           </div>
           <div style={{ color: 'rgba(255,255,255,0.4)', fontSize: 14, marginBottom: 32 }}>
             {t.imagesKept(keptCount)}
@@ -342,6 +361,7 @@ export function SummaryScreen({
                   <GridThumb
                     src={toLocalThumbSrc(filePath)}
                     isAi={aiFindingByPath.has(filePath)}
+                    noPreviewLabel={t.noPreview}
                     aiLabel={aiFindingByPath.get(filePath)
                       ? ISSUE_SHORT_LABEL[aiFindingByPath.get(filePath)!.issues[0]?.type ?? 'weird_composition']
                       : undefined}
@@ -380,6 +400,27 @@ export function SummaryScreen({
           </div>
         )}
 
+        {(failures.length > 0 || deleteError) && (
+          <div style={{
+            maxHeight: 120,
+            overflowY: 'auto',
+            padding: '12px 14px',
+            borderRadius: 10,
+            border: '1px solid rgba(255,69,58,0.35)',
+            background: 'rgba(255,69,58,0.08)',
+            color: 'rgba(255,255,255,0.75)',
+            fontSize: 12,
+          }}>
+            <div style={{ fontWeight: 650, marginBottom: 6 }}>{t.deleteFailuresIntro}</div>
+            {deleteError && <div>{deleteError}</div>}
+            {failures.map(result => (
+              <div key={result.path} style={{ marginTop: 4 }}>
+                {basename(result.path)} — {result.error ?? t.unknownFileError}
+              </div>
+            ))}
+          </div>
+        )}
+
         {/* Action buttons */}
         <motion.div
           initial={{ opacity: 0, y: 8 }}
@@ -391,7 +432,7 @@ export function SummaryScreen({
           <button
             onClick={() => window.api.openExternal('https://buymeacoffee.com/stevezzh')}
             className="no-drag"
-            title="Buy me a coffee"
+            title={t.supportCta}
             style={{
               marginRight: 'auto',
               display: 'flex',
@@ -418,9 +459,9 @@ export function SummaryScreen({
               e.currentTarget.style.boxShadow = 'inset 0 1px 0 rgba(255,255,255,0.12), 0 4px 20px rgba(0,0,0,0.25)'
             }}
           >
-            <img src={bmcLogo} alt="Buy me a coffee" style={{ width: 22, height: 22, objectFit: 'contain' }} />
+            <img src={bmcLogo} alt={t.supportCta} style={{ width: 22, height: 22, objectFit: 'contain' }} />
             <span style={{ fontSize: 13, color: 'rgba(255,255,255,0.8)', fontWeight: 500, letterSpacing: '0.02em', whiteSpace: 'nowrap' }}>
-              Buy me a coffee
+              {t.supportCta}
             </span>
           </button>
 
@@ -482,7 +523,7 @@ export function SummaryScreen({
                   {t.movingToTrash}
                 </>
               ) : (
-                t.moveToTrash(toDeletePaths.length)
+                failures.length > 0 || deleteError ? t.retryDelete : t.moveToTrash(toDeletePaths.length)
               )}
             </button>
           )}
@@ -501,10 +542,12 @@ function GridThumb({
   src,
   isAi = false,
   aiLabel = 'AI',
+  noPreviewLabel,
 }: {
   src: string
   isAi?: boolean
   aiLabel?: string
+  noPreviewLabel: string
 }): JSX.Element {
   const [state,   setState]   = useState<'loading' | 'loaded' | 'error'>('loading')
   const [attempt, setAttempt] = useState(0)
@@ -559,7 +602,7 @@ function GridThumb({
           alignItems: 'center', justifyContent: 'center', gap: 4,
         }}>
           <span style={{ fontSize: 18, opacity: 0.2 }}>⚠</span>
-          <span style={{ fontSize: 9, color: 'rgba(255,255,255,0.2)' }}>No preview</span>
+          <span style={{ fontSize: 9, color: 'rgba(255,255,255,0.2)' }}>{noPreviewLabel}</span>
         </div>
       )}
 

@@ -19,6 +19,9 @@ export function FolderSelector({ onFolderSelected }: Props): JSX.Element {
       setIsLoading(true)
       setError(null)
       try {
+        if (!window.api?.getImages) {
+          throw new Error('QuickD folder API is unavailable.')
+        }
         const images = await window.api.getImages(folderPath)
         if (images.length === 0) {
           setError(t.noImages)
@@ -26,8 +29,9 @@ export function FolderSelector({ onFolderSelected }: Props): JSX.Element {
           return
         }
         onFolderSelected(folderPath, images)
-      } catch {
-        setError(t.failedRead)
+      } catch (e) {
+        console.error('[FolderSelector] Failed to read folder:', e)
+        setError(e instanceof Error ? e.message : t.failedRead)
         setIsLoading(false)
       }
     },
@@ -37,10 +41,20 @@ export function FolderSelector({ onFolderSelected }: Props): JSX.Element {
   const handleSelectFolder = async (): Promise<void> => {
     if (isLoading) return
     setIsLoading(true)
-    const folder = await window.api.selectFolder()
-    if (folder) {
-      await loadFolder(folder)
-    } else {
+    setError(null)
+    try {
+      if (!window.api?.selectFolder) {
+        throw new Error('QuickD folder picker is unavailable.')
+      }
+      const folder = await window.api.selectFolder()
+      if (folder) {
+        await loadFolder(folder)
+      } else {
+        setIsLoading(false)
+      }
+    } catch (e) {
+      console.error('[FolderSelector] Failed to open folder picker:', e)
+      setError(e instanceof Error ? e.message : t.failedRead)
       setIsLoading(false)
     }
   }
@@ -51,14 +65,19 @@ export function FolderSelector({ onFolderSelected }: Props): JSX.Element {
       setIsDragging(false)
       if (isLoading) return
       const item = e.dataTransfer.items[0]
+      const file = e.dataTransfer.files[0] as (File & { path?: string }) | undefined
+      const droppedPath = file?.path
+      if (droppedPath) {
+        await loadFolder(droppedPath)
+        return
+      }
       if (!item) return
       const entry = item.webkitGetAsEntry()
       if (entry?.isDirectory) {
         // getAsFile() can return null for directory entries on some platforms
         // @ts-ignore — .path is Electron-specific (not in the web File API)
-        const file = item.getAsFile()
-        if (!file) return
-        await loadFolder((file as File & { path: string }).path)
+        const itemFile = item.getAsFile() as (File & { path?: string }) | null
+        if (itemFile?.path) await loadFolder(itemFile.path)
       }
     },
     [loadFolder]

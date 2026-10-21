@@ -24,37 +24,16 @@ describe('aiScoring', () => {
         confidence: 0.9,
         message: 'dark',
       }],
-      modelPrediction: {
-        modelVersion: 'quality-test',
-        rejectProbability: 0.72,
-        categories: { low_light: 0.8 },
-      },
-      iqaScore: {
-        available: true,
-        version: 'pyiqa-niqe-brisque-v1',
-        scores: {
-          niqe: 3,
-          brisque: 42,
-          niqeRisk: 0.125,
-          brisqueRisk: 0.42,
-          iqaRisk: 0.42,
-        },
-      },
     })
     const scores = flattenModuleScores(modules)
 
     expect(modules.map(module => module.id)).toEqual([
       'classical_cv',
       'face_quality',
-      'onnx_quality',
-      'iqa',
       'aesthetic',
     ])
     expect(modules.find(module => module.id === 'classical_cv')?.confidence).toBeGreaterThan(0)
-    expect(modules.find(module => module.id === 'onnx_quality')?.available).toBe(true)
-    expect(modules.find(module => module.id === 'iqa')?.available).toBe(true)
-    expect(modules.find(module => module.id === 'iqa')?.confidence).toBe(0.42)
     expect(scores['module.classical_cv.confidence']).toBeTypeOf('number')
-    expect(scores['module.onnx_quality.version']).toBe('quality-test')
+    expect(scores['module.face_quality.version']).toBe('mediapipe-face-landmarker-v1')
   })
 })

@@ -1,16 +1,13 @@
 import { useCallback, useRef, useState } from 'react'
-import { createResizedBitmap, imageDataFromImageElement, loadImageElement } from './imageData'
+import { createResizedBitmapFromBlob, imageDataFromBlob, loadImageBlob } from './imageData'
 import { FaceQualityDetector } from './faceQualityDetector'
-import { loadAdaptiveCalibration } from './adaptiveFeedback'
+import { PoseLandmarkerDetector, type PoseAnalysisResult } from './poseLandmarkerDetector'
 import { buildAiScoreModules, flattenModuleScores } from './aiScoring'
 import { AI_DETECTOR_VERSION, exposureDetector } from './detectors'
 import { calculateExposureMetrics } from './exposureDetector'
 import { calculateLightingMetrics, lightingDetector } from './lightingDetector'
-import { scoreIqaImage } from './iqaRuntime'
-import { mergeModelIssues, modelPredictionToIssues } from './modelPrediction'
-import { loadOnnxQualityModel } from './onnxQualityModel'
 import { calculateSharpnessMetrics, sharpnessDetector } from './sharpnessDetector'
-import type { AiFinding, AiImageAnalysis, AiIssue, AiModelPrediction, AiScanResult, FaceRegion, ScanSensitivity, ScanStatus } from './types'
+import type { AiFinding, AiImageAnalysis, AiIssue, AiScanResult, FaceRegion, FinalAiPrediction, ScanSensitivity, ScanStatus } from './types'
 
 function issueScores(issues: AiIssue[]): Record<string, number | string | boolean> {
   const scores: Record<string, number | string | boolean> = {}
@@ -27,7 +24,8 @@ function imageScores(
   imageData: { data: Uint8ClampedArray; width: number; height: number },
   faces: FaceRegion[],
   issues: AiIssue[],
-  modelPrediction?: AiModelPrediction
+  pose?: PoseAnalysisResult,
+  subjectSignal?: ReturnType<typeof subjectPresenceSignal>
 ): Record<string, number | string | boolean> {
   const exposure = calculateExposureMetrics(imageData)
   const sharpness = calculateSharpnessMetrics(imageData, faces)
@@ -47,20 +45,109 @@ function imageScores(
     faceSharpness: sharpness.faceSharpness === undefined ? '' : Number(sharpness.faceSharpness.toFixed(3)),
     faceArea: sharpness.faceArea === undefined ? '' : Number(sharpness.faceArea.toFixed(4)),
     subjectLuminance: Number(lighting.subjectLuminance.toFixed(2)),
+    subjectShadowRatio: Number(lighting.subjectShadowRatio.toFixed(4)),
+    subjectHighlightRatio: Number(lighting.subjectHighlightRatio.toFixed(4)),
     backgroundLuminance: Number(lighting.backgroundLuminance.toFixed(2)),
     subjectContrast: Number(lighting.subjectContrast.toFixed(2)),
     faceCount: faces.length,
-    ...(modelPrediction
-      ? {
-        rejectProbability: Number(modelPrediction.rejectProbability.toFixed(4)),
-        modelVersion: modelPrediction.modelVersion,
-        ...Object.fromEntries(
-          Object.entries(modelPrediction.categories)
-            .map(([category, value]) => [`model.${category}`, Number((value ?? 0).toFixed(4))])
-        ),
-      }
-      : {}),
+    poseCount: pose?.poses.length ?? 0,
+    largestPoseArea: Number((pose?.largestPoseArea ?? 0).toFixed(4)),
+    poseVisibleLandmarks: pose?.visibleLandmarks ?? 0,
+    subjectSignalConfidence: Number((subjectSignal?.confidence ?? 0).toFixed(4)),
+    intentionalNonHumanSignal: Boolean(subjectSignal?.intentionalNonHuman),
     ...issueScores(issues),
+  }
+}
+
+function subjectPresenceSignal(
+  imageData: { data: Uint8ClampedArray; width: number; height: number },
+  faces: FaceRegion[],
+  pose: PoseAnalysisResult,
+  issues: AiIssue[]
+): { hasSignal: boolean; intentionalNonHuman: boolean; confidence: number; reason: string } {
+  if (faces.length > 0) {
+    const largestFaceArea = Math.max(0, ...faces.map(face => face.area))
+    return {
+      hasSignal: true,
+      intentionalNonHuman: false,
+      confidence: Math.min(1, 0.72 + largestFaceArea * 4),
+      reason: 'face_detected',
+    }
+  }
+
+  if (pose.hasPose) {
+    return {
+      hasSignal: true,
+      intentionalNonHuman: false,
+      confidence: Math.min(1, 0.68 + pose.largestPoseArea * 2),
+      reason: 'body_pose_detected',
+    }
+  }
+
+  const exposure = calculateExposureMetrics(imageData)
+  const sharpness = calculateSharpnessMetrics(imageData, faces)
+  const hasSevereBlankFrame = issues.some(issue => issue.type === 'black_frame' || issue.type === 'white_frame')
+  const hasTechnicalNoSubject = issues.some(issue => issue.type === 'no_subject')
+  const hasIntentionalImageQuality =
+    !hasSevereBlankFrame &&
+    exposure.mean >= 42 &&
+    exposure.mean <= 210 &&
+    exposure.stdev >= 24 &&
+    sharpness.edgeEnergy >= 7
+
+  return {
+    hasSignal: hasIntentionalImageQuality,
+    intentionalNonHuman: hasIntentionalImageQuality && !hasTechnicalNoSubject,
+    confidence: hasIntentionalImageQuality ? 0.58 : 0,
+    reason: hasIntentionalImageQuality ? 'non_human_visual_subject' : 'no_subject_signal',
+  }
+}
+
+function detectNoSubjectIssue(args: {
+  faces: FaceRegion[]
+  pose: PoseAnalysisResult
+  subjectSignal: ReturnType<typeof subjectPresenceSignal>
+  existingIssues: AiIssue[]
+}): AiIssue[] {
+  if (args.faces.length > 0) return []
+  if (args.pose.hasPose) return []
+  if (args.subjectSignal.hasSignal) return []
+  if (args.subjectSignal.intentionalNonHuman) return []
+  if (args.existingIssues.some(issue => issue.type === 'black_frame' || issue.type === 'white_frame' || issue.type === 'no_subject')) return []
+
+  return [{
+    type: 'no_subject',
+    severity: 'medium',
+    confidence: 0.62,
+    message: 'No face, body pose, or usable subject signal was detected.',
+    metrics: {
+      reason: args.subjectSignal.reason,
+      faceCount: args.faces.length,
+      poseCount: args.pose.poses.length,
+      largestPoseArea: Number(args.pose.largestPoseArea.toFixed(4)),
+      poseVisibleLandmarks: args.pose.visibleLandmarks,
+      subjectSignalConfidence: Number(args.subjectSignal.confidence.toFixed(4)),
+    },
+  }]
+}
+
+function removeNoSubjectIssues(issues: AiIssue[]): void {
+  for (let i = issues.length - 1; i >= 0; i--) {
+    if (issues[i].type === 'no_subject') issues.splice(i, 1)
+  }
+}
+
+export function finalRulePrediction(args: {
+  issues: AiIssue[]
+}): FinalAiPrediction {
+  const rejectProbability = Math.max(0, ...args.issues.map(issue => issue.confidence))
+  return {
+    rejectProbability,
+    decision: args.issues.length > 0 ? 'fail' : 'pass',
+    reasons: args.issues
+      .sort((a, b) => b.confidence - a.confidence)
+      .slice(0, 3)
+      .map(issue => issue.type),
   }
 }
 
@@ -74,6 +161,7 @@ export function useAiQualityScan() {
 
   const cancelRef = useRef(false)
   const faceDetectorRef = useRef<FaceQualityDetector | null>(null)
+  const poseDetectorRef = useRef<PoseLandmarkerDetector | null>(null)
 
   const scan = useCallback(async (
     images: string[],
@@ -91,14 +179,17 @@ export function useAiQualityScan() {
       if (!faceDetectorRef.current) {
         faceDetectorRef.current = new FaceQualityDetector()
       }
+      if (!poseDetectorRef.current) {
+        poseDetectorRef.current = new PoseLandmarkerDetector()
+      }
 
       await faceDetectorRef.current.init(setStatus)
+      await poseDetectorRef.current.init(setStatus)
       setStatus('scanning')
 
-      const calibration = await loadAdaptiveCalibration()
-      const qualityModel = await loadOnnxQualityModel()
       const findings: AiFinding[] = []
       const analyses: AiImageAnalysis[] = []
+      const scanErrors: Array<{ path: string; message: string }> = []
       let noFaceCount = 0
       let i = 0
 
@@ -111,55 +202,93 @@ export function useAiQualityScan() {
         setScannedCount(i)
 
         try {
-          const img = await loadImageElement(path)
-          const imageData = await imageDataFromImageElement(img, 512)
-          let issues = exposureDetector.detect({ image: imageData, sensitivity, calibration })
-          const bitmap = await createResizedBitmap(img, 640)
+          const imageBlob = await loadImageBlob(path)
+          const imageData = await imageDataFromBlob(imageBlob, 512)
+          const bitmap = await createResizedBitmapFromBlob(imageBlob, 640)
+          let issues: AiIssue[] = []
           let faces: FaceRegion[] = []
+          let pose: PoseAnalysisResult = { hasPose: false, poses: [], visibleLandmarks: 0, largestPoseArea: 0 }
 
           try {
             const faceAnalysis = faceDetectorRef.current.analyze(bitmap, sensitivity)
             if (!faceAnalysis.hasFace) noFaceCount++
             faces = faceAnalysis.faces
             issues.push(...faceAnalysis.issues)
+            pose = poseDetectorRef.current.analyze(bitmap)
           } finally {
             bitmap.close()
           }
 
-          issues.push(...sharpnessDetector.detect({ image: imageData, sensitivity, calibration, faces }))
-          issues.push(...lightingDetector.detect({ image: imageData, sensitivity, calibration, faces }))
-          const modelPrediction = qualityModel ? await qualityModel.predict(imageData) : null
-          if (qualityModel && modelPrediction) {
-            issues = mergeModelIssues(issues, modelPredictionToIssues(modelPrediction, qualityModel.manifest))
-          }
-          const iqaScore = await scoreIqaImage(path)
-          const moduleScores = buildAiScoreModules({ image: imageData, faces, issues, modelPrediction, iqaScore })
-
-          const analysis: AiImageAnalysis = {
-            path,
-            issues,
-            scores: {
-              ...imageScores(imageData, faces, issues, modelPrediction ?? undefined),
+          const subjectSignal = subjectPresenceSignal(imageData, faces, pose, issues)
+          const noSubjectIssues = detectNoSubjectIssue({ faces, pose, subjectSignal, existingIssues: issues })
+          if (noSubjectIssues.length > 0) {
+            issues = noSubjectIssues
+            const moduleScores = buildAiScoreModules({ image: imageData, faces, issues, pose, subjectSignal })
+            const scores = {
+              ...imageScores(imageData, faces, issues, pose, subjectSignal),
               ...flattenModuleScores(moduleScores),
-            },
-            moduleScores,
-            modelPrediction: modelPrediction ?? undefined,
-            detectorVersion: AI_DETECTOR_VERSION,
-            modelVersion: modelPrediction?.modelVersion ?? 'face_landmarker_float16_v1',
-            sensitivity,
-          }
-          analyses.push(analysis)
+            }
+            const finalPrediction = finalRulePrediction({ issues })
 
-          if (issues.length > 0) {
+            const analysis: AiImageAnalysis = {
+              path,
+              issues,
+              scores,
+              moduleScores,
+              finalPrediction,
+              detectorVersion: AI_DETECTOR_VERSION,
+              sensitivity,
+            }
+            analyses.push(analysis)
+
             findings.push({
               path,
               issues,
               detectorVersion: AI_DETECTOR_VERSION,
-              modelVersion: modelPrediction?.modelVersion ?? 'face_landmarker_float16_v1',
+              sensitivity,
+            })
+
+            await new Promise(resolve => setTimeout(resolve, 0))
+            continue
+          }
+
+          issues.push(...exposureDetector.detect({ image: imageData, sensitivity }))
+          issues.push(...sharpnessDetector.detect({ image: imageData, sensitivity, faces }))
+          issues.push(...lightingDetector.detect({ image: imageData, sensitivity, faces }))
+          if (faces.length > 0 || pose.hasPose || subjectSignal.hasSignal || subjectSignal.intentionalNonHuman) {
+            removeNoSubjectIssues(issues)
+          }
+          const moduleScores = buildAiScoreModules({ image: imageData, faces, issues, pose, subjectSignal })
+          const scores = {
+            ...imageScores(imageData, faces, issues, pose, subjectSignal),
+            ...flattenModuleScores(moduleScores),
+          }
+          const finalPrediction = finalRulePrediction({ issues })
+
+          const analysis: AiImageAnalysis = {
+            path,
+            issues,
+            scores,
+            moduleScores,
+            finalPrediction,
+            detectorVersion: AI_DETECTOR_VERSION,
+            sensitivity,
+          }
+          analyses.push(analysis)
+
+          if (finalPrediction.decision !== 'pass') {
+            findings.push({
+              path,
+              issues,
+              detectorVersion: AI_DETECTOR_VERSION,
               sensitivity,
             })
           }
         } catch (e) {
+          scanErrors.push({
+            path,
+            message: e instanceof Error ? e.message : String(e),
+          })
           console.warn('[AI Quality Scan] skipping image:', path, e)
         }
 
@@ -167,15 +296,29 @@ export function useAiQualityScan() {
       }
 
       const cancelled = cancelRef.current
+      if (import.meta.env.DEV) {
+        console.info('[AI Quality Scan] summary', {
+          total: cancelled ? i : images.length,
+          decoded: analyses.length,
+          skipped: scanErrors.length,
+          flagged: findings.length,
+          flaggedFiles: findings.map(finding => finding.path.split(/[\\/]/).pop()),
+          errors: scanErrors.slice(0, 5).map(error => ({
+            file: error.path.split(/[\\/]/).pop(),
+            message: error.message,
+          })),
+        })
+      }
       setResult({
         findings,
         analyses,
         noFaceCount,
+        skippedCount: scanErrors.length,
+        scanErrors,
         total: cancelled ? i : images.length,
         cancelled,
         sensitivity,
         detectorVersion: AI_DETECTOR_VERSION,
-        modelVersion: qualityModel?.manifest.modelVersion,
       })
       setStatus(cancelled ? 'cancelled' : 'done')
       setProgress(1)

@@ -12,14 +12,29 @@ function face(minX: number, minY: number, maxX: number, maxY: number) {
 }
 
 describe('composition detector', () => {
-  it('flags a large face cropped by the frame edge', () => {
+  it('does not flag no detected face by itself', () => {
+    const issues = detectCompositionIssuesFromFaces([], 'medium')
+    expect(issues).toHaveLength(0)
+  })
+
+  it('does not flag a face merely touching the frame edge', () => {
     const issues = detectCompositionIssuesFromFaces([face(0.0, 0.2, 0.28, 0.72)], 'medium')
+    expect(issues).toHaveLength(0)
+  })
+
+  it('flags a heavily cropped half-face at the frame edge', () => {
+    const issues = detectCompositionIssuesFromFaces([face(0.0, 0.2, 0.16, 0.72)], 'medium')
     expect(issues.some(issue => issue.metrics?.reason === 'edge_crop')).toBe(true)
   })
 
-  it('flags an extremely small face', () => {
+  it('does not flag an extremely small face by composition alone', () => {
     const issues = detectCompositionIssuesFromFaces([face(0.5, 0.5, 0.54, 0.56)], 'medium')
-    expect(issues.some(issue => issue.metrics?.reason === 'tiny_face')).toBe(true)
+    expect(issues).toHaveLength(0)
+  })
+
+  it('does not flag a face pushed near the frame edge', () => {
+    const issues = detectCompositionIssuesFromFaces([face(0.03, 0.25, 0.21, 0.62)], 'medium')
+    expect(issues).toHaveLength(0)
   })
 
   it('does not flag normal centered portrait composition', () => {
@@ -27,11 +42,11 @@ describe('composition detector', () => {
     expect(issues).toHaveLength(0)
   })
 
-  it('flags severe face tilt when eye landmarks are diagonal', () => {
+  it('does not flag severe face tilt by composition alone', () => {
     const tilted = face(0.32, 0.2, 0.68, 0.78)
     tilted[33] = { x: 0.38, y: 0.32, z: 0, visibility: 1 }
     tilted[263] = { x: 0.62, y: 0.52, z: 0, visibility: 1 }
     const issues = detectCompositionIssuesFromFaces([tilted], 'medium')
-    expect(issues.some(issue => issue.metrics?.reason === 'severe_tilt')).toBe(true)
+    expect(issues).toHaveLength(0)
   })
 })

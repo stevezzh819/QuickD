@@ -1,30 +1,15 @@
-import { useState } from 'react'
 import { motion } from 'framer-motion'
 import { useT, useLang } from '../i18n'
-import type { ScanSensitivity } from '../ai/types'
 
 interface Props {
   imageCount: number
-  onScan:     (sensitivity: ScanSensitivity) => void
+  onScan:     () => void
   onSkip:     () => void
 }
 
 export function AiPromptModal({ imageCount, onScan, onSkip }: Props): JSX.Element {
-  const [sensitivity, setSensitivity] = useState<ScanSensitivity>('medium')
   const t    = useT()
   const { lang, setLang } = useLang()
-
-  const SENS_LABELS: Record<ScanSensitivity, string> = {
-    low:    t.aiSensLow,
-    medium: t.aiSensMedium,
-    high:   t.aiSensHigh,
-  }
-
-  const SENS_DESCS: Record<ScanSensitivity, string> = {
-    low:    t.aiSensLowDesc,
-    medium: t.aiSensMediumDesc,
-    high:   t.aiSensHighDesc,
-  }
 
   return (
     <div
@@ -111,46 +96,6 @@ export function AiPromptModal({ imageCount, onScan, onSkip }: Props): JSX.Elemen
           {t.aiModalBody(imageCount)}
         </div>
 
-        {/* Sensitivity picker */}
-        <div style={{ marginBottom: 28 }}>
-          <div style={{
-            fontSize: 10.5, fontWeight: 700, letterSpacing: '0.1em',
-            textTransform: 'uppercase', color: 'rgba(255,255,255,0.28)',
-            marginBottom: 10,
-          }}>
-            {t.aiSensitivityLabel}
-          </div>
-
-          <div style={{ display: 'flex', gap: 8, marginBottom: 10 }}>
-            {(['low', 'medium', 'high'] as ScanSensitivity[]).map(s => {
-              const active = sensitivity === s
-              return (
-                <button
-                  key={s}
-                  onClick={() => setSensitivity(s)}
-                  style={{
-                    flex: 1, padding: '9px 0', borderRadius: 10, cursor: 'pointer',
-                    fontSize: 12.5, fontWeight: 600,
-                    border:     active ? '1.5px solid rgba(99,102,241,0.7)' : '1.5px solid rgba(255,255,255,0.1)',
-                    background: active ? 'rgba(99,102,241,0.22)' : 'rgba(255,255,255,0.04)',
-                    color:      active ? '#a5b4fc' : 'rgba(255,255,255,0.4)',
-                    transition: 'all 0.15s',
-                  }}
-                >
-                  {SENS_LABELS[s]}
-                </button>
-              )
-            })}
-          </div>
-
-          <div style={{
-            fontSize: 11.5, color: 'rgba(255,255,255,0.3)',
-            lineHeight: 1.55, minHeight: 36,
-          }}>
-            {SENS_DESCS[sensitivity]}
-          </div>
-        </div>
-
         {/* Action buttons */}
         <div style={{ display: 'flex', gap: 10 }}>
           <button
@@ -167,7 +112,7 @@ export function AiPromptModal({ imageCount, onScan, onSkip }: Props): JSX.Elemen
             {t.aiSkip}
           </button>
           <button
-            onClick={() => onScan(sensitivity)}
+            onClick={onScan}
             className="no-drag"
             style={{
               flex: 2, padding: '12px 0', borderRadius: 12, cursor: 'pointer',

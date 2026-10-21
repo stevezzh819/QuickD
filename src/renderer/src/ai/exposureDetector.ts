@@ -25,13 +25,13 @@ const THRESHOLDS: Record<ScanSensitivity, ExposureThresholds> = {
   },
   medium: {
     underMean: 42,
-    underShadowRatio: 0.62,
+    underShadowRatio: 0.7,
     overMean: 214,
     overHighlightRatio: 0.62,
   },
   high: {
     underMean: 52,
-    underShadowRatio: 0.52,
+    underShadowRatio: 0.62,
     overMean: 204,
     overHighlightRatio: 0.52,
   },

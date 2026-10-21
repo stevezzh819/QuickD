@@ -8,18 +8,7 @@ import { execFile } from 'child_process'
 import { promisify } from 'util'
 import { is } from '@electron-toolkit/utils'
 import { listCullableImagePaths } from './imageList'
-import {
-  exportAiDataset,
-  getAiDatasetStats,
-  openAiDatasetProject,
-  saveAiDatasetPredictions,
-  undoAiDatasetLabel,
-  updateAiDatasetLabel,
-  type AiDatasetExportOptions,
-  type AiDatasetLabelPatch,
-  type AiDatasetPrediction,
-} from './aiDataset'
-import { scoreIqaImage, shutdownIqaWorker } from './iqaWorker'
+import { deleteFilesAndRawPairs } from './deleteFiles'
 
 const execFileAsync = promisify(execFile)
 const isMac = process.platform === 'darwin'
@@ -62,7 +51,7 @@ let volumeWatchTimer: NodeJS.Timeout | null = null
 protocol.registerSchemesAsPrivileged([
   {
     scheme: 'local-file',
-    privileges: { secure: true, standard: true, stream: true, supportFetchAPI: true }
+    privileges: { secure: true, standard: true, stream: true, supportFetchAPI: true, corsEnabled: true }
   }
 ])
 
@@ -271,34 +260,6 @@ function bucketFolder(bucket: ImportBucket): 'JPEG' | 'RAW' | 'VIDEO' {
   return 'VIDEO'
 }
 
-async function findRawPairsForJpeg(jpegPath: string): Promise<string[]> {
-  const parsed = parse(jpegPath)
-  if (basename(parsed.dir).toLowerCase() !== 'jpeg') return []
-
-  const rawFolder = join(parsed.dir, '..', 'RAW')
-  try {
-    const rawStats = await stat(rawFolder)
-    if (!rawStats.isDirectory()) return []
-  } catch {
-    return []
-  }
-
-  const expectedStem = parsed.name.toLowerCase()
-  try {
-    const entries = await readdir(rawFolder, { withFileTypes: true })
-    return entries
-      .filter(entry => {
-        if (!entry.isFile()) return false
-        const rawParsed = parse(entry.name)
-        return rawParsed.name.toLowerCase() === expectedStem
-          && RAW_EXTENSIONS.has(rawParsed.ext.slice(1).toLowerCase())
-      })
-      .map(entry => join(rawFolder, entry.name))
-  } catch {
-    return []
-  }
-}
-
 async function findSdCardCandidates(): Promise<SdCardCandidate[]> {
   if (!isMac) return []
 
@@ -472,7 +433,11 @@ app.whenReady().then(() => {
         const buffer = await getOrConvertRaw(filePath, thumbnail ? THUMB_MAX_EDGE : 2560)
         return new Response(bufferToArrayBuffer(buffer), {
           status: 200,
-          headers: { 'Content-Type': 'image/jpeg', 'Cache-Control': 'no-store' },
+          headers: {
+            'Content-Type': 'image/jpeg',
+            'Cache-Control': 'no-store',
+            'Access-Control-Allow-Origin': '*',
+          },
         })
       } catch (e) {
         console.error('[local-file] RAW conversion failed:', filePath, e)
@@ -490,6 +455,7 @@ app.whenReady().then(() => {
         headers: {
           'Content-Type': mimeType,
           'Cache-Control': 'max-age=31536000, immutable',
+          'Access-Control-Allow-Origin': '*',
         },
       })
     } catch (e) {
@@ -513,7 +479,6 @@ app.whenReady().then(() => {
 app.on('window-all-closed', () => { app.quit() })
 
 app.on('before-quit', () => {
-  shutdownIqaWorker()
   if (volumeWatchTimer) {
     clearTimeout(volumeWatchTimer)
     volumeWatchTimer = null
@@ -652,67 +617,21 @@ ipcMain.handle('fs:get-images', async (_event, folderPath: string) => {
   }
 })
 
+ipcMain.handle('fs:read-image-bytes', async (_event, filePath: string, maxEdge?: number) => {
+  const ext = filePath.split('.').pop()?.toLowerCase() ?? ''
+  const buffer = RAW_EXTENSIONS.has(ext)
+    ? await getOrConvertRaw(filePath, maxEdge ?? 1024)
+    : await getJpegBuffer(filePath)
+
+  return bufferToArrayBuffer(buffer)
+})
+
 ipcMain.handle('fs:delete-files', async (_event, paths: string[]) => {
-  const results: Array<{ path: string; ok: boolean; error?: string }> = []
-  const pathsToTrash = new Set<string>()
-
-  for (const p of paths) {
-    pathsToTrash.add(p)
-    const rawPairs = await findRawPairsForJpeg(p)
-    rawPairs.forEach(rawPath => pathsToTrash.add(rawPath))
-  }
-
-  for (const p of pathsToTrash) {
-    try {
-      await shell.trashItem(p)
-      // Evict from both caches
-      RAW_CACHE.delete(p)
-      JPEG_CACHE.delete(p)
-      results.push({ path: p, ok: true })
-    } catch (e) {
-      results.push({ path: p, ok: false, error: String(e) })
-    }
+  const results = await deleteFilesAndRawPairs(paths, filePath => shell.trashItem(filePath))
+  for (const result of results) {
+    if (!result.ok) continue
+    RAW_CACHE.delete(result.path)
+    JPEG_CACHE.delete(result.path)
   }
   return results
-})
-
-ipcMain.handle('aiDataset:openProject', async (_event, folderPath: string) => {
-  return openAiDatasetProject(folderPath)
-})
-
-ipcMain.handle('aiDataset:updateLabel', async (
-  _event,
-  folderPath: string,
-  imageId: string,
-  patch: AiDatasetLabelPatch
-) => {
-  return updateAiDatasetLabel(folderPath, imageId, patch)
-})
-
-ipcMain.handle('aiDataset:undo', async (_event, folderPath: string) => {
-  return undoAiDatasetLabel(folderPath)
-})
-
-ipcMain.handle('aiDataset:savePredictions', async (
-  _event,
-  folderPath: string,
-  predictions: AiDatasetPrediction[]
-) => {
-  return saveAiDatasetPredictions(folderPath, predictions)
-})
-
-ipcMain.handle('aiDataset:export', async (
-  _event,
-  folderPath: string,
-  options?: AiDatasetExportOptions
-) => {
-  return exportAiDataset(folderPath, options)
-})
-
-ipcMain.handle('aiDataset:getStats', async (_event, folderPath: string) => {
-  return getAiDatasetStats(folderPath)
-})
-
-ipcMain.handle('iqa:score-image', async (_event, filePath: string) => {
-  return scoreIqaImage(filePath)
 })
